@@ -1,6 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Send, ChevronDown, ChevronUp, Clock, FileText, Sparkles, MessageSquare } from 'lucide-react';
-import { Button, Textarea } from '../components/ui';
+import { Send, ChevronDown, ChevronUp, Clock, FileText, Sparkles, MessageSquare, Paperclip, RefreshCw, CheckCircle, XCircle } from 'lucide-react';
 import { useChat } from '../hooks/useRag';
 import type { Message, Source } from '../types/api';
 
@@ -174,11 +173,41 @@ export function ChatPage() {
         setInput('');
     };
 
-    const handleKeyDown = (e: React.KeyboardEvent) => {
-        if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            handleSubmit(e as unknown as React.FormEvent);
+    const fileInputRef = useRef<HTMLInputElement>(null);
+    const [uploadStatus, setUploadStatus] = useState<'idle' | 'uploading' | 'success' | 'error'>('idle');
+
+    const handleFileUpload = async (file: File) => {
+        setUploadStatus('uploading');
+        try {
+            const formData = new FormData();
+            formData.append('file', file);
+
+            const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:8005'}/upload`, {
+                method: 'POST',
+                body: formData,
+            });
+
+            if (!response.ok) throw new Error('Upload failed');
+
+            setUploadStatus('success');
+            setTimeout(() => setUploadStatus('idle'), 3000);
+        } catch (error) {
+            setUploadStatus('error');
+            setTimeout(() => setUploadStatus('idle'), 3000);
         }
+    };
+
+    const handleAttachClick = () => {
+        fileInputRef.current?.click();
+    };
+
+    const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (file) {
+            handleFileUpload(file);
+        }
+        // Reset input so same file can be selected again
+        e.target.value = '';
     };
 
     return (
@@ -197,24 +226,82 @@ export function ChatPage() {
                 <div ref={messagesEndRef} />
             </div>
 
+            {/* Upload Status */}
+            {uploadStatus !== 'idle' && (
+                <div className={`mx-6 mb-2 px-4 py-2 rounded-lg text-sm flex items-center gap-2 ${uploadStatus === 'uploading' ? 'bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400' :
+                    uploadStatus === 'success' ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' :
+                        'bg-red-50 dark:bg-red-500/10 text-red-600 dark:text-red-400'
+                    }`}>
+                    {uploadStatus === 'uploading' && (
+                        <>
+                            <RefreshCw className="w-4 h-4 animate-spin" />
+                            Uploading and indexing document...
+                        </>
+                    )}
+                    {uploadStatus === 'success' && (
+                        <>
+                            <CheckCircle className="w-4 h-4" />
+                            Document uploaded successfully!
+                        </>
+                    )}
+                    {uploadStatus === 'error' && (
+                        <>
+                            <XCircle className="w-4 h-4" />
+                            Upload failed. Please try again.
+                        </>
+                    )}
+                </div>
+            )}
+
             {/* Input */}
-            <div className="border-t border-slate-200 dark:border-slate-800 px-6 py-4 bg-slate-50 dark:bg-slate-900/50">
-                <form onSubmit={handleSubmit} className="flex gap-3 max-w-4xl mx-auto">
-                    <div className="flex-1">
-                        <Textarea
+            <div className="border-t border-slate-200 dark:border-slate-800 px-4 py-3 bg-slate-50 dark:bg-slate-900/50">
+                <form onSubmit={handleSubmit} className="max-w-4xl mx-auto">
+                    {/* Hidden file input */}
+                    <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept=".pdf,.txt,.md"
+                        onChange={handleFileChange}
+                        className="hidden"
+                    />
+
+                    {/* Unified input bar */}
+                    <div className="flex items-center gap-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-1 focus-within:ring-2 focus-within:ring-black dark:focus-within:ring-white focus-within:border-transparent transition-all">
+                        {/* Attachment button */}
+                        <button
+                            type="button"
+                            onClick={handleAttachClick}
+                            disabled={uploadStatus === 'uploading'}
+                            className="p-2 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors disabled:opacity-50 flex-shrink-0"
+                            title="Attach document (PDF, TXT, MD)"
+                        >
+                            <Paperclip className="w-5 h-5" />
+                        </button>
+
+                        {/* Text input */}
+                        <input
+                            type="text"
                             value={input}
                             onChange={(e) => setInput(e.target.value)}
-                            onKeyDown={handleKeyDown}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter' && !e.shiftKey) {
+                                    e.preventDefault();
+                                    handleSubmit(e as unknown as React.FormEvent);
+                                }
+                            }}
                             placeholder="Ask a question about your documents..."
-                            rows={1}
+                            className="flex-1 bg-transparent border-0 outline-none text-slate-900 dark:text-white placeholder-slate-400 py-2 text-sm"
                         />
+
+                        {/* Send button */}
+                        <button
+                            type="submit"
+                            disabled={!input.trim() || isLoading}
+                            className="p-2 rounded-lg bg-black dark:bg-white text-white dark:text-black hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors disabled:opacity-30 disabled:cursor-not-allowed flex-shrink-0"
+                        >
+                            <Send className="w-5 h-5" />
+                        </button>
                     </div>
-                    <Button
-                        type="submit"
-                        disabled={!input.trim() || isLoading}
-                    >
-                        <Send className="w-5 h-5" />
-                    </Button>
                 </form>
             </div>
         </div>
