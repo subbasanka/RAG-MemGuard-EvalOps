@@ -52,8 +52,9 @@ def init_assistant() -> RAGAssistant | None:
         return _assistant
     except Exception as e:
         error_msg = str(e)
-        if "index" in error_msg.lower() or "E303" in error_msg:
-            logger.info("No index found - server ready for document uploads")
+        # Handle missing index/collection gracefully
+        if any(x in error_msg.lower() for x in ["index", "collection not found", "e301", "e303"]):
+            logger.info("No Qdrant collection found - server ready for document uploads")
         else:
             logger.error(f"Failed to initialize assistant: {e}")
         logger.info("Server starting without index (upload documents to create one)")

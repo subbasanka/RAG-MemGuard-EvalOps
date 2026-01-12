@@ -30,9 +30,16 @@ embeddings:
 # Paths
 paths:
   documents_dir: "documents"         # Source documents folder
-  index_dir: "data/faiss_index"      # FAISS index storage
   logs_dir: "logs"                   # Log files
   cache_dir: "data/cache"            # Cache directory
+
+# Qdrant Settings (Hybrid Search)
+qdrant:
+  collection_name: "rag_documents"   # Qdrant collection name
+  use_hybrid: true                   # Enable hybrid search (vector + keyword)
+  # URL and API key should be set in .env file:
+  # QDRANT_URL=https://your-cluster.qdrant.io
+  # QDRANT_API_KEY=your-api-key
 
 # Logging Settings
 logging:

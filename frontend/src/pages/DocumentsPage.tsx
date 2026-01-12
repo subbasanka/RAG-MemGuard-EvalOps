@@ -1,16 +1,20 @@
-import { Upload, RefreshCw, FolderOpen, CheckCircle, FileText } from 'lucide-react';
+import { Upload, RefreshCw, FolderOpen, CheckCircle, FileText, Trash2, File } from 'lucide-react';
 import { useState, useCallback } from 'react';
 import { Button } from '../components/ui';
-import { useUpload, useRebuildIndex, useHealth } from '../hooks/useRag';
+import { useUpload, useRebuildIndex, useHealth, useDocuments, useDeleteDocument } from '../hooks/useRag';
+import { useQueryClient } from '@tanstack/react-query';
 
 export function DocumentsPage() {
     const [dragActive, setDragActive] = useState(false);
-    const [uploadedFiles, setUploadedFiles] = useState<string[]>([]);
+    const queryClient = useQueryClient();
+
     const uploadMutation = useUpload(() => {
-        // Callback on success - we don't have the filename here, handled separately
+        queryClient.invalidateQueries({ queryKey: ['documents'] });
     });
     const rebuildMutation = useRebuildIndex();
+    const deleteMutation = useDeleteDocument();
     const { data: health, refetch: refetchHealth } = useHealth();
+    const { data: documentsData, isLoading: isLoadingDocs } = useDocuments();
 
     const handleDrag = useCallback((e: React.DragEvent) => {
         e.preventDefault();
@@ -31,22 +35,41 @@ export function DocumentsPage() {
             const file = e.dataTransfer.files[0];
             uploadMutation.mutate(file, {
                 onSuccess: () => {
-                    setUploadedFiles(prev => [...prev, file.name]);
                     refetchHealth();
+                    queryClient.invalidateQueries({ queryKey: ['documents'] });
                 }
             });
         }
-    }, [uploadMutation, refetchHealth]);
+    }, [uploadMutation, refetchHealth, queryClient]);
 
     const handleFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
         if (e.target.files && e.target.files[0]) {
             const file = e.target.files[0];
             uploadMutation.mutate(file, {
                 onSuccess: () => {
-                    setUploadedFiles(prev => [...prev, file.name]);
                     refetchHealth();
+                    queryClient.invalidateQueries({ queryKey: ['documents'] });
                 }
             });
+        }
+    };
+
+    const handleDelete = (filename: string) => {
+        if (confirm(`Delete "${filename}"? This will also trigger an index rebuild.`)) {
+            deleteMutation.mutate(filename);
+        }
+    };
+
+    const getFileIcon = (extension: string) => {
+        switch (extension) {
+            case '.pdf':
+                return <FileText className="w-5 h-5 text-red-500" />;
+            case '.md':
+                return <FileText className="w-5 h-5 text-blue-500" />;
+            case '.txt':
+                return <File className="w-5 h-5 text-slate-500" />;
+            default:
+                return <File className="w-5 h-5 text-slate-400" />;
         }
     };
 
@@ -132,7 +155,7 @@ export function DocumentsPage() {
                             <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Index Status</h2>
                             <p className="text-sm text-slate-500 dark:text-slate-400">
                                 {health?.index_loaded
-                                    ? 'Documents are indexed and ready for queries'
+                                    ? `${documentsData?.total || 0} document(s) indexed and ready for queries`
                                     : 'No documents indexed yet - upload a file to get started'}
                             </p>
                         </div>
@@ -146,23 +169,55 @@ export function DocumentsPage() {
                 </div>
             </div>
 
-            {/* Uploaded Files List */}
-            {uploadedFiles.length > 0 && (
-                <div className="bg-slate-50 dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800">
-                    <div className="p-4 border-b border-slate-200 dark:border-slate-800">
-                        <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Recently Uploaded</h2>
-                    </div>
-                    <div className="p-4 space-y-2">
-                        {uploadedFiles.map((filename, idx) => (
-                            <div key={idx} className="flex items-center gap-3 p-3 bg-white dark:bg-slate-800/50 rounded-lg border border-slate-200 dark:border-slate-700">
-                                <FileText className="w-5 h-5 text-slate-400" />
-                                <span className="text-slate-700 dark:text-slate-300">{filename}</span>
-                                <CheckCircle className="w-4 h-4 text-emerald-500 ml-auto" />
-                            </div>
-                        ))}
-                    </div>
+            {/* Documents List */}
+            <div className="bg-slate-50 dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800">
+                <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                    <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
+                        Uploaded Documents
+                        {documentsData?.total ? ` (${documentsData.total})` : ''}
+                    </h2>
                 </div>
-            )}
+                <div className="p-4">
+                    {isLoadingDocs ? (
+                        <div className="flex items-center justify-center py-8">
+                            <RefreshCw className="w-6 h-6 text-slate-400 animate-spin" />
+                        </div>
+                    ) : documentsData?.documents && documentsData.documents.length > 0 ? (
+                        <div className="space-y-2">
+                            {documentsData.documents.map((doc) => (
+                                <div
+                                    key={doc.filename}
+                                    className="flex items-center gap-4 p-3 bg-white dark:bg-slate-800/50 rounded-lg border border-slate-200 dark:border-slate-700 group"
+                                >
+                                    {getFileIcon(doc.extension)}
+                                    <div className="flex-1 min-w-0">
+                                        <p className="text-sm font-medium text-slate-900 dark:text-white truncate">
+                                            {doc.filename}
+                                        </p>
+                                        <p className="text-xs text-slate-500">
+                                            {doc.size_display} • {new Date(doc.uploaded_at).toLocaleDateString()}
+                                        </p>
+                                    </div>
+                                    <button
+                                        onClick={() => handleDelete(doc.filename)}
+                                        disabled={deleteMutation.isPending}
+                                        className="p-2 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 opacity-0 group-hover:opacity-100 transition-all disabled:opacity-50"
+                                        title="Delete document"
+                                    >
+                                        <Trash2 className="w-4 h-4" />
+                                    </button>
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                        <div className="text-center py-8 text-slate-500 dark:text-slate-400">
+                            <FolderOpen className="w-12 h-12 mx-auto mb-3 opacity-50" />
+                            <p>No documents uploaded yet</p>
+                            <p className="text-sm mt-1">Upload a document to get started</p>
+                        </div>
+                    )}
+                </div>
+            </div>
         </div>
     );
 }

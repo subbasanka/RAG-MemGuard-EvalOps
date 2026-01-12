@@ -1,7 +1,6 @@
 """RAG Chat module for retrieval-augmented question answering.
 
-Uses OpenRouter for LLM inference and FAISS for document retrieval
-with production-ready error handling and retry logic.
+Uses OpenRouter for LLM inference and Qdrant for hybrid document retrieval.
 """
 
 import time
@@ -9,11 +8,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Tuple
 
-from langchain_community.vectorstores import FAISS
 from langchain_core.documents import Document
 from langchain_openai import ChatOpenAI
 
-from src.build_index import load_index
+from src.build_index import load_index, get_vector_store
 from src.cache import get_query_cache
 from src.config import Config, get_config, get_project_root
 from src.exceptions import LLMError, RetrievalError, ErrorCode
@@ -115,16 +113,16 @@ def get_llm(config: Config | None = None) -> ChatOpenAI:
 
 def retrieve_context(
     query: str,
-    vector_store: FAISS,
+    vector_store,
     top_k: int | None = None,
     config: Config | None = None,
     use_cache: bool = True,
 ) -> List[RetrievalResult]:
-    """Retrieve relevant document chunks for a query.
+    """Retrieve relevant document chunks for a query using Qdrant hybrid search.
     
     Args:
         query: User question.
-        vector_store: FAISS vector store.
+        vector_store: Qdrant vector store.
         top_k: Number of chunks to retrieve.
         config: Configuration object.
         use_cache: Whether to use query cache.
@@ -152,7 +150,7 @@ def retrieve_context(
                 logger.debug("Query cache hit", query=query[:50])
                 return cached
         
-        # Similarity search with scores
+        # Use similarity search with scores (works with both dense and hybrid)
         results: List[Tuple[Document, float]] = vector_store.similarity_search_with_score(
             query, k=top_k
         )
@@ -177,7 +175,7 @@ def retrieve_context(
         duration = time.perf_counter() - start_time
         
         logger.info(
-            "Retrieval complete",
+            "Hybrid retrieval complete",
             query=query[:50],
             results=len(retrieval_results),
             duration_ms=round(duration * 1000, 2),
@@ -186,7 +184,6 @@ def retrieve_context(
         return retrieval_results
     
     except Exception as e:
-
         raise RetrievalError(
             f"Failed to retrieve documents: {e}",
             code=ErrorCode.RETRIEVAL_FAILED,
@@ -257,13 +254,9 @@ def call_llm(prompt: str, llm: ChatOpenAI, model_name: str) -> str:
     
     try:
         response = llm.invoke(prompt)
-        
-        # LLM call successful
-        
         return response.content
     
     except Exception as e:
-
         raise LLMError(
             f"LLM request failed: {e}",
             code=ErrorCode.LLM_REQUEST_FAILED,
@@ -285,17 +278,12 @@ async def stream_llm(prompt: str, llm: ChatOpenAI, model_name: str):
     Raises:
         LLMError: If LLM streaming fails.
     """
-    start_time = time.perf_counter()
-    
     try:
         async for chunk in llm.astream(prompt):
             if chunk.content:
                 yield chunk.content
-        
-        # Streaming complete
-        
+    
     except Exception as e:
-
         raise LLMError(
             f"LLM streaming failed: {e}",
             code=ErrorCode.LLM_REQUEST_FAILED,
@@ -350,18 +338,16 @@ def generate_answer(
 
 
 class RAGAssistant:
-    """Main RAG Assistant class for interactive question answering."""
+    """Main RAG Assistant class for interactive question answering with hybrid search."""
     
     def __init__(
         self,
         config: Config | None = None,
-        index_path: str | Path | None = None,
     ):
         """Initialize the RAG Assistant.
         
         Args:
             config: Configuration object.
-            index_path: Path to the FAISS index.
         """
         self.config = config or get_config()
         self.project_root = get_project_root()
@@ -373,13 +359,17 @@ class RAGAssistant:
             json_format=self.config.logging.json_format,
         )
         
-        logger.info("Initializing RAG Assistant")
+        logger.info(
+            "Initializing RAG Assistant with Qdrant",
+            collection=self.config.qdrant.collection_name,
+            hybrid=self.config.qdrant.use_hybrid,
+        )
         
         # Load components
-        self.vector_store = load_index(index_path, self.config)
+        self.vector_store = load_index(self.config)
         self.llm = get_llm(self.config)
         
-        logger.info("RAG Assistant ready")
+        logger.info("RAG Assistant ready (Qdrant hybrid search)")
     
     def ask(
         self,
@@ -404,7 +394,7 @@ class RAGAssistant:
             query = validate_query(query)
             
             with RequestLogger(logger, "query", query=query[:50]):
-                # Retrieve relevant chunks
+                # Retrieve relevant chunks using hybrid search
                 sources = retrieve_context(
                     query,
                     self.vector_store,
@@ -418,12 +408,9 @@ class RAGAssistant:
                     query, sources, self.llm, self.config
                 )
             
-
-            
             return response
         
         except Exception as e:
-
             raise
     
     async def ask_stream(
@@ -448,7 +435,7 @@ class RAGAssistant:
             # Validate and sanitize query
             query = validate_query(query)
             
-            # Retrieve relevant chunks (sync operation)
+            # Retrieve relevant chunks using hybrid search (sync operation)
             sources = retrieve_context(
                 query,
                 self.vector_store,
@@ -472,8 +459,6 @@ class RAGAssistant:
                 "done": True,
             }
             
-
-            
             logger.info(
                 "Streaming answer complete",
                 query=query[:50],
@@ -482,7 +467,6 @@ class RAGAssistant:
             )
             
         except Exception as e:
-
             yield {"error": str(e)}
             raise
     
@@ -522,6 +506,9 @@ class RAGAssistant:
             "status": "healthy",
             "model": self.config.llm.model_name,
             "embeddings": f"{self.config.embeddings.provider}/{self.config.embeddings.model}",
+            "vector_store": "qdrant",
+            "collection": self.config.qdrant.collection_name,
+            "hybrid_search": self.config.qdrant.use_hybrid,
             "index_loaded": self.vector_store is not None,
         }
 
@@ -531,7 +518,7 @@ def run_cli():
     configure_logging()
     
     print("=" * 60)
-    print("RAG Assistant - Interactive Chat")
+    print("RAG Assistant - Interactive Chat (Qdrant Hybrid Search)")
     print("=" * 60)
     print("Type 'quit' or 'exit' to end the session.")
     print("Type 'sources' to show sources from last answer.")

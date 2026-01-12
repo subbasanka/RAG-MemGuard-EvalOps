@@ -108,3 +108,93 @@ async def rebuild_index(background_tasks: BackgroundTasks):
     """Trigger index rebuild in background."""
     background_tasks.add_task(run_rebuild_task)
     return {"status": "accepted", "message": "Index rebuild started in background"}
+
+
+class DocumentInfo(BaseModel):
+    filename: str
+    size_bytes: int
+    size_display: str
+    extension: str
+    uploaded_at: str
+
+
+class DocumentListResponse(BaseModel):
+    documents: list[DocumentInfo]
+    total: int
+
+
+@router.get("/documents", response_model=DocumentListResponse)
+async def list_documents():
+    """List all uploaded documents."""
+    config = get_config()
+    project_root = get_project_root()
+    docs_dir = project_root / config.paths.documents_dir
+    
+    documents = []
+    
+    if docs_dir.exists():
+        for file_path in docs_dir.iterdir():
+            if file_path.is_file() and file_path.suffix.lower() in SUPPORTED_EXTENSIONS:
+                stat = file_path.stat()
+                size_bytes = stat.st_size
+                
+                # Format size for display
+                if size_bytes < 1024:
+                    size_display = f"{size_bytes} B"
+                elif size_bytes < 1024 * 1024:
+                    size_display = f"{size_bytes / 1024:.1f} KB"
+                else:
+                    size_display = f"{size_bytes / (1024 * 1024):.1f} MB"
+                
+                # Format timestamp
+                from datetime import datetime
+                uploaded_at = datetime.fromtimestamp(stat.st_mtime).isoformat()
+                
+                documents.append(DocumentInfo(
+                    filename=file_path.name,
+                    size_bytes=size_bytes,
+                    size_display=size_display,
+                    extension=file_path.suffix.lower(),
+                    uploaded_at=uploaded_at,
+                ))
+    
+    # Sort by upload time (newest first)
+    documents.sort(key=lambda d: d.uploaded_at, reverse=True)
+    
+    return DocumentListResponse(documents=documents, total=len(documents))
+
+
+@router.delete("/documents/{filename}")
+async def delete_document(filename: str, background_tasks: BackgroundTasks):
+    """Delete a document and remove its vectors from Qdrant."""
+    config = get_config()
+    project_root = get_project_root()
+    docs_dir = project_root / config.paths.documents_dir
+    
+    # Security: Prevent path traversal
+    safe_filename = Path(filename).name
+    file_path = docs_dir / safe_filename
+    
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail=f"Document not found: {filename}")
+    
+    if file_path.suffix.lower() not in SUPPORTED_EXTENSIONS:
+        raise HTTPException(status_code=400, detail="Invalid file type")
+    
+    try:
+        # Delete the file
+        file_path.unlink()
+        logger.info(f"Document deleted from disk: {filename}")
+        
+        # Delete vectors from Qdrant in background
+        from src.build_index import delete_vectors_by_source
+        background_tasks.add_task(delete_vectors_by_source, safe_filename)
+        
+        return {
+            "status": "success", 
+            "message": f"Document '{filename}' deleted and vectors removed from index"
+        }
+    except Exception as e:
+        logger.exception("Document deletion failed")
+        raise HTTPException(status_code=500, detail=f"Failed to delete document: {e}")
+

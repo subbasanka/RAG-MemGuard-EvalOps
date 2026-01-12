@@ -108,10 +108,6 @@ class PathsConfig(BaseModel):
         default="documents",
         description="Source documents folder",
     )
-    index_dir: str = Field(
-        default="data/faiss_index",
-        description="FAISS index storage",
-    )
     logs_dir: str = Field(
         default="logs",
         description="Log files directory",
@@ -119,6 +115,27 @@ class PathsConfig(BaseModel):
     cache_dir: str = Field(
         default="data/cache",
         description="Cache directory",
+    )
+
+
+class QdrantConfig(BaseModel):
+    """Qdrant vector store configuration."""
+    
+    url: str = Field(
+        default="http://localhost:6333",
+        description="Qdrant server URL",
+    )
+    api_key: str = Field(
+        default="",
+        description="Qdrant API key (for cloud)",
+    )
+    collection_name: str = Field(
+        default="rag_documents",
+        description="Qdrant collection name",
+    )
+    use_hybrid: bool = Field(
+        default=True,
+        description="Enable hybrid search (vector + keyword)",
     )
 
 
@@ -151,6 +168,7 @@ class Config(BaseModel):
     chunking: ChunkingConfig = Field(default_factory=ChunkingConfig)
     embeddings: EmbeddingsConfig = Field(default_factory=EmbeddingsConfig)
     paths: PathsConfig = Field(default_factory=PathsConfig)
+    qdrant: QdrantConfig = Field(default_factory=QdrantConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     
     # API keys (loaded from environment)
@@ -233,12 +251,22 @@ def load_config(config_path: str = "config.yaml") -> Config:
     environment = os.getenv("RAG_ENVIRONMENT", "development")
     
     try:
+        # Load Qdrant config from yaml and env
+        qdrant_yaml = yaml_config.get("qdrant", {})
+        qdrant_config = QdrantConfig(
+            url=os.getenv("QDRANT_URL", qdrant_yaml.get("url", "http://localhost:6333")),
+            api_key=os.getenv("QDRANT_API_KEY", ""),
+            collection_name=qdrant_yaml.get("collection_name", "rag_documents"),
+            use_hybrid=qdrant_yaml.get("use_hybrid", True),
+        )
+        
         config = Config(
             llm=LLMConfig(**yaml_config.get("llm", {})),
             retrieval=RetrievalConfig(**yaml_config.get("retrieval", {})),
             chunking=ChunkingConfig(**yaml_config.get("chunking", {})),
             embeddings=EmbeddingsConfig(**yaml_config.get("embeddings", {})),
             paths=PathsConfig(**yaml_config.get("paths", {})),
+            qdrant=qdrant_config,
             logging=LoggingConfig(**yaml_config.get("logging", {})),
             openrouter_api_key=os.getenv("OPENROUTER_API_KEY", ""),
             openai_api_key=os.getenv("OPENAI_API_KEY", ""),

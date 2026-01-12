@@ -98,7 +98,31 @@ export const ragApi = {
         const response = await api.post('/index/rebuild');
         return response.data;
     },
+
+    // List uploaded documents
+    listDocuments: async (): Promise<DocumentListResponse> => {
+        const response = await api.get<DocumentListResponse>('/documents');
+        return response.data;
+    },
+
+    // Delete a document
+    deleteDocument: async (filename: string): Promise<{ status: string; message: string }> => {
+        const response = await api.delete(`/documents/${encodeURIComponent(filename)}`);
+        return response.data;
+    },
 };
 
-export default api;
+export interface DocumentInfo {
+    filename: string;
+    size_bytes: number;
+    size_display: string;
+    extension: string;
+    uploaded_at: string;
+}
 
+export interface DocumentListResponse {
+    documents: DocumentInfo[];
+    total: number;
+}
+
+export default api;

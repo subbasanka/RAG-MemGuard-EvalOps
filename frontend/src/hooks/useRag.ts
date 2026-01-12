@@ -142,3 +142,30 @@ export function useRebuildIndex(onSuccess?: () => void) {
         },
     });
 }
+
+/**
+ * Hook for listing documents
+ */
+export function useDocuments() {
+    return useQuery({
+        queryKey: ['documents'],
+        queryFn: ragApi.listDocuments,
+        retry: false,
+    });
+}
+
+/**
+ * Hook for deleting a document
+ */
+export function useDeleteDocument(onSuccess?: () => void) {
+    const queryClient = useQueryClient();
+
+    return useMutation({
+        mutationFn: (filename: string) => ragApi.deleteDocument(filename),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['documents'] });
+            queryClient.invalidateQueries({ queryKey: ['health'] });
+            onSuccess?.();
+        },
+    });
+}

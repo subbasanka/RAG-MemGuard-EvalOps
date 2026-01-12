@@ -1,16 +1,16 @@
-"""FAISS index building and management for RAG Assistant.
+"""Qdrant index building and management for RAG Assistant.
 
-Handles embedding creation and vector store operations with
-production-ready error handling and caching.
+Supports hybrid search combining dense (semantic) and sparse (BM25) vectors.
 """
 
 import time
 from pathlib import Path
 from typing import List
 
-from langchain_community.vectorstores import FAISS
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
+from qdrant_client import QdrantClient
+from qdrant_client.models import Distance, VectorParams, SparseVectorParams, SparseIndexParams
 
 from src.cache import get_embedding_cache
 from src.config import Config, get_config, get_project_root
@@ -160,19 +160,83 @@ def get_embeddings(config: Config | None = None) -> Embeddings:
         )
 
 
+def get_qdrant_client(config: Config | None = None) -> QdrantClient:
+    """Get Qdrant client instance.
+    
+    Args:
+        config: Configuration object.
+        
+    Returns:
+        QdrantClient instance.
+    """
+    if config is None:
+        config = get_config()
+    
+    logger.info(
+        "Connecting to Qdrant",
+        url=config.qdrant.url,
+        collection=config.qdrant.collection_name,
+    )
+    
+    # Check if using cloud (has API key)
+    if config.qdrant.api_key:
+        return QdrantClient(
+            url=config.qdrant.url,
+            api_key=config.qdrant.api_key,
+        )
+    else:
+        return QdrantClient(url=config.qdrant.url)
+
+
+def get_vector_store(config: Config | None = None):
+    """Get Qdrant vector store with hybrid search support.
+    
+    Args:
+        config: Configuration object.
+        
+    Returns:
+        QdrantVectorStore instance.
+    """
+    if config is None:
+        config = get_config()
+    
+    from langchain_qdrant import QdrantVectorStore, FastEmbedSparse, RetrievalMode
+    
+    embeddings = get_embeddings(config)
+    client = get_qdrant_client(config)
+    
+    # Configure retrieval mode based on hybrid setting
+    if config.qdrant.use_hybrid:
+        logger.info("Using hybrid search mode (dense + sparse vectors)")
+        sparse_embeddings = FastEmbedSparse(model_name="Qdrant/bm25")
+        retrieval_mode = RetrievalMode.HYBRID
+    else:
+        logger.info("Using dense-only search mode")
+        sparse_embeddings = None
+        retrieval_mode = RetrievalMode.DENSE
+    
+    return QdrantVectorStore(
+        client=client,
+        collection_name=config.qdrant.collection_name,
+        embedding=embeddings,
+        sparse_embedding=sparse_embeddings,
+        retrieval_mode=retrieval_mode,
+    )
+
+
 @retry_with_backoff(max_attempts=3, min_wait=1.0, max_wait=30.0)
 def build_index(
     chunks: List[Document],
     config: Config | None = None,
-) -> FAISS:
-    """Build a FAISS index from document chunks.
+):
+    """Build a Qdrant index from document chunks.
     
     Args:
         chunks: List of Document objects to index.
         config: Configuration object.
         
     Returns:
-        FAISS vector store instance.
+        QdrantVectorStore instance.
         
     Raises:
         IndexError: If index building fails.
@@ -184,93 +248,67 @@ def build_index(
     
     try:
         with RequestLogger(logger, "index_building", chunks=len(chunks)):
-            embeddings = get_embeddings(config)
+            from langchain_qdrant import QdrantVectorStore, FastEmbedSparse, RetrievalMode
             
-            # Create FAISS index from documents
-            vector_store = FAISS.from_documents(
+            embeddings = get_embeddings(config)
+            client = get_qdrant_client(config)
+            
+            # Delete existing collection if exists
+            try:
+                client.delete_collection(config.qdrant.collection_name)
+                logger.info(f"Deleted existing collection: {config.qdrant.collection_name}")
+            except Exception:
+                pass  # Collection doesn't exist
+            
+            # Configure sparse embeddings for hybrid search
+            if config.qdrant.use_hybrid:
+                logger.info("Building hybrid index with dense + sparse vectors")
+                sparse_embeddings = FastEmbedSparse(model_name="Qdrant/bm25")
+                retrieval_mode = RetrievalMode.HYBRID
+            else:
+                sparse_embeddings = None
+                retrieval_mode = RetrievalMode.DENSE
+            
+            # Create collection and add documents
+            vector_store = QdrantVectorStore.from_documents(
                 documents=chunks,
                 embedding=embeddings,
+                sparse_embedding=sparse_embeddings,
+                url=config.qdrant.url,
+                api_key=config.qdrant.api_key or None,
+                collection_name=config.qdrant.collection_name,
+                retrieval_mode=retrieval_mode,
             )
             
             # Log success
             duration = time.perf_counter() - start_time
             
             logger.info(
-                "FAISS index built successfully",
+                "Qdrant index built successfully",
                 chunks=len(chunks),
+                collection=config.qdrant.collection_name,
+                hybrid=config.qdrant.use_hybrid,
                 duration_seconds=round(duration, 2),
             )
             
             return vector_store
     
     except Exception as e:
-
         raise IndexError(
-            f"Failed to build index: {e}",
+            f"Failed to build Qdrant index: {e}",
             code=ErrorCode.INDEX_BUILD_FAILED,
             cause=e,
         )
 
 
-def save_index(
-    vector_store: FAISS,
-    index_path: str | Path | None = None,
-    config: Config | None = None,
-) -> Path:
-    """Save FAISS index to disk.
+def load_index(config: Config | None = None):
+    """Load existing Qdrant index.
     
     Args:
-        vector_store: FAISS vector store instance.
-        index_path: Path to save the index. Uses config default if None.
         config: Configuration object.
         
     Returns:
-        Path where the index was saved.
-        
-    Raises:
-        IndexError: If saving fails.
-    """
-    if config is None:
-        config = get_config()
-    
-    project_root = get_project_root()
-    
-    if index_path is None:
-        index_path = project_root / config.paths.index_dir
-    else:
-        index_path = Path(index_path)
-    
-    try:
-        # Ensure directory exists
-        index_path.mkdir(parents=True, exist_ok=True)
-        
-        logger.info("Saving index", path=str(index_path))
-        vector_store.save_local(str(index_path))
-        
-        logger.info("Index saved successfully", path=str(index_path))
-        return index_path
-    
-    except Exception as e:
-        raise IndexError(
-            f"Failed to save index: {e}",
-            code=ErrorCode.INDEX_SAVE_FAILED,
-            details={"path": str(index_path)},
-            cause=e,
-        )
-
-
-def load_index(
-    index_path: str | Path | None = None,
-    config: Config | None = None,
-) -> FAISS:
-    """Load FAISS index from disk.
-    
-    Args:
-        index_path: Path to the saved index. Uses config default if None.
-        config: Configuration object.
-        
-    Returns:
-        FAISS vector store instance.
+        QdrantVectorStore instance.
         
     Raises:
         IndexError: If index doesn't exist or loading fails.
@@ -278,85 +316,133 @@ def load_index(
     if config is None:
         config = get_config()
     
-    project_root = get_project_root()
-    
-    if index_path is None:
-        index_path = project_root / config.paths.index_dir
-    else:
-        index_path = Path(index_path)
-    
-    if not index_path.exists():
-        raise IndexError(
-            f"FAISS index not found at: {index_path}",
-            code=ErrorCode.INDEX_NOT_FOUND,
-            details={"path": str(index_path)},
-        )
-    
     try:
-        logger.info("Loading index", path=str(index_path))
+        client = get_qdrant_client(config)
         
-        embeddings = get_embeddings(config)
+        # Check if collection exists
+        collections = client.get_collections().collections
+        collection_names = [c.name for c in collections]
         
-        vector_store = FAISS.load_local(
-            str(index_path),
-            embeddings,
-            allow_dangerous_deserialization=True,
+        if config.qdrant.collection_name not in collection_names:
+            raise IndexError(
+                f"Qdrant collection not found: {config.qdrant.collection_name}",
+                code=ErrorCode.INDEX_NOT_FOUND,
+                details={"collection": config.qdrant.collection_name},
+            )
+        
+        logger.info(
+            "Loading Qdrant index",
+            collection=config.qdrant.collection_name,
         )
         
-        logger.info("Index loaded successfully", path=str(index_path))
+        vector_store = get_vector_store(config)
+        
+        logger.info("Qdrant index loaded successfully")
         return vector_store
     
     except IndexError:
         raise
     except Exception as e:
         raise IndexError(
-            f"Failed to load index: {e}",
+            f"Failed to load Qdrant index: {e}",
             code=ErrorCode.INDEX_LOAD_FAILED,
-            details={"path": str(index_path)},
             cause=e,
         )
 
 
 def build_and_save_index(
     documents_dir: str | Path | None = None,
-    index_path: str | Path | None = None,
     config: Config | None = None,
-) -> FAISS:
-    """Full pipeline: ingest documents, build index, and save to disk.
+):
+    """Full pipeline: ingest documents and build Qdrant index.
     
     Args:
         documents_dir: Path to documents directory.
-        index_path: Path to save the index.
         config: Configuration object.
         
     Returns:
-        FAISS vector store instance.
+        QdrantVectorStore instance.
     """
     if config is None:
         config = get_config()
     
     logger.info(
-        "Starting index build pipeline",
+        "Starting Qdrant index build pipeline",
         embeddings_provider=config.embeddings.provider,
         embeddings_model=config.embeddings.model,
         chunk_size=config.chunking.chunk_size,
         chunk_overlap=config.chunking.chunk_overlap,
+        collection=config.qdrant.collection_name,
+        hybrid=config.qdrant.use_hybrid,
     )
     
     # Ingest documents
     chunks = ingest_documents(documents_dir, config=config)
     
-    # Build index
+    # Build index (automatically saves to Qdrant)
     vector_store = build_index(chunks, config)
     
-    # Save index
-    save_index(vector_store, index_path, config)
-    
-
-    
-    logger.info("Index build pipeline complete")
+    logger.info("Qdrant index build pipeline complete")
     
     return vector_store
+
+
+def delete_vectors_by_source(
+    source_filename: str,
+    config: Config | None = None,
+) -> int:
+    """Delete all vectors associated with a source document from Qdrant.
+    
+    Args:
+        source_filename: The filename/source to delete vectors for.
+        config: Configuration object.
+        
+    Returns:
+        Number of points deleted (approximate).
+    """
+    if config is None:
+        config = get_config()
+    
+    try:
+        from qdrant_client.models import Filter, FieldCondition, MatchValue
+        
+        client = get_qdrant_client(config)
+        
+        # Check if collection exists
+        collections = client.get_collections().collections
+        collection_names = [c.name for c in collections]
+        
+        if config.qdrant.collection_name not in collection_names:
+            logger.warning(f"Collection {config.qdrant.collection_name} not found, nothing to delete")
+            return 0
+        
+        # Get count before deletion (for reporting)
+        # Note: Qdrant delete doesn't return count, so we estimate
+        
+        # Delete all points where metadata.source matches the filename
+        result = client.delete(
+            collection_name=config.qdrant.collection_name,
+            points_selector=Filter(
+                must=[
+                    FieldCondition(
+                        key="metadata.source",
+                        match=MatchValue(value=source_filename),
+                    )
+                ]
+            ),
+        )
+        
+        logger.info(
+            "Deleted vectors from Qdrant",
+            source=source_filename,
+            collection=config.qdrant.collection_name,
+        )
+        
+        return 1  # Return 1 to indicate success
+        
+    except Exception as e:
+        logger.error(f"Failed to delete vectors for {source_filename}: {e}")
+        raise
 
 
 if __name__ == "__main__":

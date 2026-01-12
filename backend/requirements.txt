@@ -4,8 +4,10 @@ langchain-community>=0.3.0
 langchain-openai>=0.2.0
 langchain-text-splitters>=0.3.0
 
-# Vector store
-faiss-cpu>=1.8.0
+# Vector store (Qdrant for hybrid search)
+qdrant-client>=1.7.0
+langchain-qdrant>=0.1.0
+fastembed>=0.2.0  # For sparse embeddings
 
 # Document loaders
 pypdf>=4.0.0
