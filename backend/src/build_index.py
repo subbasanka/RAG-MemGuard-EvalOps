@@ -10,9 +10,9 @@ from typing import List
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from qdrant_client import QdrantClient
-from qdrant_client.models import Distance, VectorParams, SparseVectorParams, SparseIndexParams
+from qdrant_client.models import Distance, VectorParams, SparseVectorParams, SparseIndexParams, PayloadSchemaType
 
-from src.cache import get_embedding_cache
+from src.cache import get_embedding_cache, get_query_cache
 from src.config import Config, get_config, get_project_root
 from src.exceptions import EmbeddingError, IndexError, ErrorCode
 from src.ingest import ingest_documents
@@ -387,6 +387,39 @@ def build_and_save_index(
     return vector_store
 
 
+def ensure_payload_index_exists(
+    client: QdrantClient,
+    collection_name: str,
+    field_name: str = "metadata.source",
+) -> None:
+    """Ensure a payload index exists on the specified field.
+    
+    Qdrant Cloud requires payload indexes for filtering operations.
+    This function creates the index if it doesn't exist.
+    
+    Args:
+        client: Qdrant client instance.
+        collection_name: Name of the collection.
+        field_name: Field to create index on.
+    """
+    try:
+        # Attempt to create the payload index
+        # If it already exists, Qdrant will handle it gracefully
+        client.create_payload_index(
+            collection_name=collection_name,
+            field_name=field_name,
+            field_schema=PayloadSchemaType.KEYWORD,
+        )
+        logger.info(f"Created payload index on '{field_name}' for collection '{collection_name}'")
+    except Exception as e:
+        # Index might already exist, which is fine
+        error_str = str(e).lower()
+        if "already exists" in error_str or "already indexed" in error_str:
+            logger.debug(f"Payload index on '{field_name}' already exists")
+        else:
+            logger.warning(f"Could not create payload index on '{field_name}': {e}")
+
+
 def delete_vectors_by_source(
     source_filename: str,
     config: Config | None = None,
@@ -416,8 +449,8 @@ def delete_vectors_by_source(
             logger.warning(f"Collection {config.qdrant.collection_name} not found, nothing to delete")
             return 0
         
-        # Get count before deletion (for reporting)
-        # Note: Qdrant delete doesn't return count, so we estimate
+        # Ensure payload index exists for filtering (required by Qdrant Cloud)
+        ensure_payload_index_exists(client, config.qdrant.collection_name, "metadata.source")
         
         # Delete all points where metadata.source matches the filename
         result = client.delete(
@@ -437,6 +470,11 @@ def delete_vectors_by_source(
             source=source_filename,
             collection=config.qdrant.collection_name,
         )
+        
+        # Invalidate query cache to prevent stale results being returned
+        query_cache = get_query_cache()
+        query_cache.invalidate()
+        logger.info("Query cache invalidated after vector deletion")
         
         return 1  # Return 1 to indicate success
         
