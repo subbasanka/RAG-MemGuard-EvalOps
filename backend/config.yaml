@@ -65,3 +65,9 @@ guardrails:
   # Thresholds
   toxicity_threshold: 0.7            # 0.0-1.0, higher = more strict
   prompt_injection_threshold: 0.8    # 0.0-1.0, higher = more strict
+
+# Clerk Authentication
+clerk:
+  enabled: false                     # Enable Clerk authentication
+  require_auth: false                # Require auth for query endpoints
+  # Set CLERK_DOMAIN in .env file (e.g., your-app.clerk.accounts.dev)
