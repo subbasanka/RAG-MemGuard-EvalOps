@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from src.config import get_config, get_project_root
 from src.dependencies import init_assistant
 from src.logging_config import configure_logging, get_logger
-from src.routes import health_router, query_router, upload_router
+from src.routes import health_router, query_router, upload_router, guardrails_router
 
 logger = get_logger(__name__)
 
@@ -87,6 +87,7 @@ async def log_requests(request: Request, call_next):
 app.include_router(health_router)
 app.include_router(query_router)
 app.include_router(upload_router)
+app.include_router(guardrails_router)
 
 
 # --- Entry Point ---

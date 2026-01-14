@@ -160,6 +160,57 @@ class LoggingConfig(BaseModel):
     )
 
 
+class GuardrailsSettings(BaseModel):
+    """Guardrails configuration for LLM safety."""
+    
+    enabled: bool = Field(
+        default=True,
+        description="Enable guardrails globally",
+    )
+    
+    # Input guards
+    block_prompt_injection: bool = Field(
+        default=True,
+        description="Block prompt injection attempts",
+    )
+    detect_pii_input: bool = Field(
+        default=True,
+        description="Detect PII in user input",
+    )
+    block_toxic_input: bool = Field(
+        default=True,
+        description="Block toxic/harmful input",
+    )
+    
+    # Output guards
+    check_hallucination: bool = Field(
+        default=True,
+        description="Check for hallucinated content",
+    )
+    redact_pii_output: bool = Field(
+        default=True,
+        description="Redact PII from LLM output",
+    )
+    block_toxic_output: bool = Field(
+        default=True,
+        description="Block toxic LLM output",
+    )
+    
+    # Thresholds
+    toxicity_threshold: float = Field(
+        default=0.7,
+        ge=0.0,
+        le=1.0,
+        description="Toxicity detection threshold",
+    )
+    prompt_injection_threshold: float = Field(
+        default=0.8,
+        ge=0.0,
+        le=1.0,
+        description="Prompt injection detection threshold",
+    )
+
+
 class Config(BaseModel):
     """Main configuration container."""
     
@@ -170,6 +221,7 @@ class Config(BaseModel):
     paths: PathsConfig = Field(default_factory=PathsConfig)
     qdrant: QdrantConfig = Field(default_factory=QdrantConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
+    guardrails: GuardrailsSettings = Field(default_factory=GuardrailsSettings)
     
     # API keys (loaded from environment)
     openrouter_api_key: str = Field(default="")
@@ -268,6 +320,7 @@ def load_config(config_path: str = "config.yaml") -> Config:
             paths=PathsConfig(**yaml_config.get("paths", {})),
             qdrant=qdrant_config,
             logging=LoggingConfig(**yaml_config.get("logging", {})),
+            guardrails=GuardrailsSettings(**yaml_config.get("guardrails", {})),
             openrouter_api_key=os.getenv("OPENROUTER_API_KEY", ""),
             openai_api_key=os.getenv("OPENAI_API_KEY", ""),
             environment=environment,

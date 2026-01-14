@@ -47,3 +47,21 @@ logging:
   json_format: false                 # Use JSON format for logs (recommended for production)
   max_bytes: 10485760                # Max log file size (10MB)
   backup_count: 5                    # Number of backup log files
+
+# Guardrails Settings (LLM Safety)
+guardrails:
+  enabled: true                      # Enable guardrails globally
+  
+  # Input Guards
+  block_prompt_injection: true       # Block prompt injection attempts
+  detect_pii_input: true             # Detect PII in user queries
+  block_toxic_input: true            # Block toxic/harmful queries
+  
+  # Output Guards
+  check_hallucination: true          # Check for hallucinated content
+  redact_pii_output: true            # Redact PII from responses
+  block_toxic_output: true           # Block toxic LLM responses
+  
+  # Thresholds
+  toxicity_threshold: 0.7            # 0.0-1.0, higher = more strict
+  prompt_injection_threshold: 0.8    # 0.0-1.0, higher = more strict
