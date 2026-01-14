@@ -15,6 +15,7 @@ from src.build_index import load_index, get_vector_store
 from src.cache import get_query_cache
 from src.config import Config, get_config, get_project_root
 from src.exceptions import LLMError, RetrievalError, ErrorCode
+from src.guardrails import GuardrailsManager, GuardrailsConfig, GuardrailAction
 from src.logging_config import get_logger, configure_logging, RequestLogger
 from src.retry import with_circuit_breaker, retry_with_backoff
 from src.validation import validate_query
@@ -369,7 +370,24 @@ class RAGAssistant:
         self.vector_store = load_index(self.config)
         self.llm = get_llm(self.config)
         
-        logger.info("RAG Assistant ready (Qdrant hybrid search)")
+        # Initialize guardrails
+        guardrails_config = GuardrailsConfig(
+            enabled=self.config.guardrails.enabled,
+            block_prompt_injection=self.config.guardrails.block_prompt_injection,
+            detect_pii_input=self.config.guardrails.detect_pii_input,
+            block_toxic_input=self.config.guardrails.block_toxic_input,
+            check_hallucination=self.config.guardrails.check_hallucination,
+            redact_pii_output=self.config.guardrails.redact_pii_output,
+            block_toxic_output=self.config.guardrails.block_toxic_output,
+            toxicity_threshold=self.config.guardrails.toxicity_threshold,
+            prompt_injection_threshold=self.config.guardrails.prompt_injection_threshold,
+        )
+        self.guardrails = GuardrailsManager(guardrails_config)
+        
+        logger.info(
+            "RAG Assistant ready (Qdrant hybrid search)",
+            guardrails_enabled=self.config.guardrails.enabled,
+        )
     
     def ask(
         self,
@@ -393,6 +411,18 @@ class RAGAssistant:
             # Validate and sanitize query
             query = validate_query(query)
             
+            # Run input guardrails
+            input_result = self.guardrails.validate_input(query)
+            if not input_result.passed and input_result.action == GuardrailAction.BLOCK:
+                # Return blocked response
+                latency_ms = (time.perf_counter() - start_time) * 1000
+                return RAGResponse(
+                    answer=f"⚠️ Query blocked: {input_result.reason}",
+                    sources=[],
+                    query=query,
+                    latency_ms=latency_ms,
+                )
+            
             with RequestLogger(logger, "query", query=query[:50]):
                 # Retrieve relevant chunks using hybrid search
                 sources = retrieve_context(
@@ -407,6 +437,31 @@ class RAGAssistant:
                 response = generate_answer(
                     query, sources, self.llm, self.config
                 )
+                
+                # Run output guardrails
+                output_result = self.guardrails.validate_output(
+                    response.answer,
+                    [s.to_dict() for s in sources],
+                )
+                
+                # Apply filtered content if PII was redacted
+                if output_result.filtered_content:
+                    response = RAGResponse(
+                        answer=output_result.filtered_content,
+                        sources=response.sources,
+                        query=response.query,
+                        latency_ms=response.latency_ms,
+                    )
+                
+                # Add warnings to response if any
+                if output_result.details.get("warnings"):
+                    warnings_text = "\n\n⚠️ " + " | ".join(output_result.details["warnings"])
+                    response = RAGResponse(
+                        answer=response.answer + warnings_text,
+                        sources=response.sources,
+                        query=response.query,
+                        latency_ms=response.latency_ms,
+                    )
             
             return response
         
@@ -435,6 +490,21 @@ class RAGAssistant:
             # Validate and sanitize query
             query = validate_query(query)
             
+            # Run input guardrails
+            input_result = self.guardrails.validate_input(query)
+            if not input_result.passed and input_result.action == GuardrailAction.BLOCK:
+                # Return blocked response
+                yield {"chunk": f"⚠️ Query blocked: {input_result.reason}"}
+                latency_ms = (time.perf_counter() - start_time) * 1000
+                yield {
+                    "sources": [],
+                    "latency_ms": latency_ms,
+                    "done": True,
+                    "blocked": True,
+                    "guardrail": input_result.to_dict(),
+                }
+                return
+            
             # Retrieve relevant chunks using hybrid search (sync operation)
             sources = retrieve_context(
                 query,
@@ -447,9 +517,35 @@ class RAGAssistant:
             # Build prompt
             prompt = build_prompt(query, sources)
             
-            # Stream the answer
+            # Collect full response for output guardrails (buffer before sending)
+            full_response = ""
+            
+            # Stream and buffer the answer
             async for chunk in stream_llm(prompt, self.llm, self.config.llm.model_name):
-                yield {"chunk": chunk}
+                full_response += chunk
+                # Note: We intentionally buffer and don't stream here
+                # because we need to run output guardrails (PII redaction) first
+            
+            # Run output guardrails on complete response BEFORE sending to client
+            output_result = self.guardrails.validate_output(
+                full_response,
+                [s.to_dict() for s in sources],
+            )
+            
+            # Use redacted content if PII was found, otherwise use original
+            final_response = output_result.filtered_content or full_response
+            
+            # Send the (potentially redacted) response
+            yield {"chunk": final_response}
+            
+            # Send warnings if any
+            warnings = output_result.details.get("warnings", [])
+            if warnings:
+                yield {"chunk": "\n\n⚠️ " + " | ".join(warnings)}
+            
+            # Notify if PII was redacted
+            if output_result.filtered_content:
+                yield {"chunk": "\n\n🔒 Some sensitive information was automatically redacted for your protection."}
             
             # Send sources at the end
             latency_ms = (time.perf_counter() - start_time) * 1000
@@ -457,6 +553,10 @@ class RAGAssistant:
                 "sources": [s.to_dict() for s in sources],
                 "latency_ms": latency_ms,
                 "done": True,
+                "guardrails": {
+                    "input": input_result.to_dict(),
+                    "output": output_result.to_dict(),
+                },
             }
             
             logger.info(
@@ -464,6 +564,7 @@ class RAGAssistant:
                 query=query[:50],
                 sources=len(sources),
                 latency_ms=round(latency_ms, 2),
+                pii_redacted=bool(output_result.filtered_content),
             )
             
         except Exception as e:
