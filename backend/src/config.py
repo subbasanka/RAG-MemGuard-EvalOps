@@ -211,6 +211,23 @@ class GuardrailsSettings(BaseModel):
     )
 
 
+class ClerkSettings(BaseModel):
+    """Clerk authentication settings."""
+    
+    enabled: bool = Field(
+        default=False,
+        description="Enable Clerk authentication",
+    )
+    domain: str = Field(
+        default="",
+        description="Clerk domain for JWKS URL",
+    )
+    require_auth: bool = Field(
+        default=False,
+        description="Require authentication for query endpoints",
+    )
+
+
 class Config(BaseModel):
     """Main configuration container."""
     
@@ -222,6 +239,7 @@ class Config(BaseModel):
     qdrant: QdrantConfig = Field(default_factory=QdrantConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     guardrails: GuardrailsSettings = Field(default_factory=GuardrailsSettings)
+    clerk: ClerkSettings = Field(default_factory=ClerkSettings)
     
     # API keys (loaded from environment)
     openrouter_api_key: str = Field(default="")
@@ -312,6 +330,14 @@ def load_config(config_path: str = "config.yaml") -> Config:
             use_hybrid=qdrant_yaml.get("use_hybrid", True),
         )
         
+        # Load Clerk settings from yaml and env
+        clerk_yaml = yaml_config.get("clerk", {})
+        clerk_config = ClerkSettings(
+            enabled=clerk_yaml.get("enabled", False) or bool(os.getenv("CLERK_DOMAIN", "")),
+            domain=os.getenv("CLERK_DOMAIN", clerk_yaml.get("domain", "")),
+            require_auth=clerk_yaml.get("require_auth", False),
+        )
+        
         config = Config(
             llm=LLMConfig(**yaml_config.get("llm", {})),
             retrieval=RetrievalConfig(**yaml_config.get("retrieval", {})),
@@ -321,6 +347,7 @@ def load_config(config_path: str = "config.yaml") -> Config:
             qdrant=qdrant_config,
             logging=LoggingConfig(**yaml_config.get("logging", {})),
             guardrails=GuardrailsSettings(**yaml_config.get("guardrails", {})),
+            clerk=clerk_config,
             openrouter_api_key=os.getenv("OPENROUTER_API_KEY", ""),
             openai_api_key=os.getenv("OPENAI_API_KEY", ""),
             environment=environment,

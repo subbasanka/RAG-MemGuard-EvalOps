@@ -4,6 +4,7 @@ import { Nav } from './Nav';
 import { Sun, Moon } from 'lucide-react';
 import { useTheme } from '../contexts/ThemeContext';
 import { useHealth, useConfig } from '../hooks/useRag';
+import { UserButton } from '@clerk/clerk-react';
 
 export function Layout() {
     const [navCollapsed, setNavCollapsed] = useState(false);
@@ -33,10 +34,15 @@ export function Layout() {
                             {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
                         </button>
 
-                        {/* User Avatar Placeholder */}
-                        <div className="w-8 h-8 rounded-full bg-black dark:bg-white flex items-center justify-center text-white dark:text-black text-xs font-medium">
-                            U
-                        </div>
+                        {/* User Avatar/Button */}
+                        <UserButton
+                            afterSignOutUrl="/"
+                            appearance={{
+                                elements: {
+                                    avatarBox: "w-8 h-8",
+                                }
+                            }}
+                        />
                     </div>
                 </header>
 

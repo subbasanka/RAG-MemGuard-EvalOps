@@ -3,11 +3,35 @@ import type { QueryRequest, QueryResponse, HealthResponse, UploadResponse, Confi
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8005';
 
+// Store for auth token (set by useAuthenticatedApi hook)
+let authToken: string | null = null;
+
+/**
+ * Set the auth token for API requests.
+ * Call this from your auth provider when the token changes.
+ */
+export const setAuthToken = (token: string | null) => {
+    authToken = token;
+};
+
+/**
+ * Get current auth token.
+ */
+export const getAuthToken = () => authToken;
+
 const api = axios.create({
     baseURL: API_BASE_URL,
     headers: {
         'Content-Type': 'application/json',
     },
+});
+
+// Add auth token to requests if available
+api.interceptors.request.use((config) => {
+    if (authToken) {
+        config.headers.Authorization = `Bearer ${authToken}`;
+    }
+    return config;
 });
 
 export const ragApi = {
@@ -31,11 +55,18 @@ export const ragApi = {
 
     // Stream the RAG assistant response
     queryStream: async function* (request: QueryRequest): AsyncGenerator<StreamChunk> {
+        const headers: Record<string, string> = {
+            'Content-Type': 'application/json',
+        };
+
+        // Include auth token if available
+        if (authToken) {
+            headers['Authorization'] = `Bearer ${authToken}`;
+        }
+
         const response = await fetch(`${API_BASE_URL}/query/stream`, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
+            headers,
             body: JSON.stringify(request),
         });
 
