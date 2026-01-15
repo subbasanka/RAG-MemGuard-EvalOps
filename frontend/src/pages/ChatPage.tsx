@@ -1,7 +1,19 @@
 import { useState, useRef, useEffect } from 'react';
 import { Send, ChevronDown, ChevronUp, Clock, FileText, Sparkles, MessageSquare, Paperclip, RefreshCw, CheckCircle, XCircle } from 'lucide-react';
+import { useAuth } from '@clerk/clerk-react';
+import ReactMarkdown from 'react-markdown';
 import { useChat } from '../hooks/useRag';
 import type { Message, Source } from '../types/api';
+
+/**
+ * Clean up source citations from the content for display.
+ * Converts [source:filename#page|chunk] to cleaner format or removes them
+ * since sources are displayed separately.
+ */
+function formatContent(content: string): string {
+    // Remove or clean source citations like [source:System_Design_Topics.pdf#page1|chunk0]
+    return content.replace(/\[source:[^\]]+\]/g, '').trim();
+}
 
 function SourceCard({ source, index }: { source: Source; index: number }) {
     const [isExpanded, setIsExpanded] = useState(false);
@@ -39,6 +51,8 @@ function SourceCard({ source, index }: { source: Source; index: number }) {
     );
 }
 
+import remarkGfm from 'remark-gfm';
+
 function MessageBubble({ message }: { message: Message }) {
     const isUser = message.role === 'user';
 
@@ -60,7 +74,13 @@ function MessageBubble({ message }: { message: Message }) {
                         : 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded-bl-md border border-slate-200 dark:border-slate-700'
                         }`}
                 >
-                    <p className="whitespace-pre-wrap leading-relaxed">{message.content}</p>
+                    {isUser ? (
+                        <p className="whitespace-pre-wrap leading-relaxed">{message.content}</p>
+                    ) : (
+                        <div className="prose prose-sm dark:prose-invert max-w-none prose-p:my-2 prose-ul:my-2 prose-ol:my-2 prose-li:my-0.5 prose-table:my-2 prose-th:px-3 prose-th:py-2 prose-td:px-3 prose-td:py-2">
+                            <ReactMarkdown remarkPlugins={[remarkGfm]}>{formatContent(message.content)}</ReactMarkdown>
+                        </div>
+                    )}
                 </div>
 
                 {!isUser && message.sources && message.sources.length > 0 && (
@@ -97,7 +117,10 @@ function StreamingBubble({ content }: { content: string }) {
                     <span className="text-xs text-slate-500 font-medium">MemGuard AI</span>
                 </div>
                 <div className="bg-slate-100 dark:bg-slate-800 px-4 py-3 rounded-2xl rounded-bl-md border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100">
-                    <p className="whitespace-pre-wrap leading-relaxed">{content}<span className="animate-pulse text-slate-400">▌</span></p>
+                    <div className="prose prose-sm dark:prose-invert max-w-none prose-p:my-2 prose-ul:my-2 prose-ol:my-2 prose-li:my-0.5 prose-table:my-2 prose-th:px-3 prose-th:py-2 prose-td:px-3 prose-td:py-2">
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{formatContent(content)}</ReactMarkdown>
+                        <span className="animate-pulse text-slate-400">▌</span>
+                    </div>
                 </div>
             </div>
         </div>
@@ -157,6 +180,7 @@ export function ChatPage() {
     const [input, setInput] = useState('');
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const { messages, sendMessage, isLoading, streamingContent } = useChat();
+    const { getToken } = useAuth();
 
     const scrollToBottom = () => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -179,11 +203,21 @@ export function ChatPage() {
     const handleFileUpload = async (file: File) => {
         setUploadStatus('uploading');
         try {
+            // Get fresh token from Clerk
+            const token = await getToken();
+
             const formData = new FormData();
             formData.append('file', file);
 
+            // Build headers with auth token
+            const headers: Record<string, string> = {};
+            if (token) {
+                headers['Authorization'] = `Bearer ${token}`;
+            }
+
             const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:8005'}/upload`, {
                 method: 'POST',
+                headers,
                 body: formData,
             });
 
@@ -196,6 +230,7 @@ export function ChatPage() {
             setTimeout(() => setUploadStatus('idle'), 3000);
         }
     };
+
 
     const handleAttachClick = () => {
         fileInputRef.current?.click();

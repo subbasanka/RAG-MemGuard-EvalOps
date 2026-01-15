@@ -365,6 +365,71 @@ def build_and_save_index(
     """
     if config is None:
         config = get_config()
+        
+    project_root = get_project_root()
+    if documents_dir is None:
+        documents_dir = project_root / config.paths.documents_dir
+    else:
+        documents_dir = Path(documents_dir)
+        
+    # Ensure documents directory exists
+    documents_dir.mkdir(parents=True, exist_ok=True)
+    
+    # --- Supabase Synchronization ---
+    # Download documents from Supabase Storage to local documents_dir
+    try:
+        from src.memory import ConversationMemory
+        
+        # Initialize memory (wraps Supabase client)
+        memory = ConversationMemory()
+        
+        if memory.enabled:
+            logger.info("Syncing documents from Supabase Storage...")
+            
+            # Fetch all document metadata
+            all_docs = memory.list_all_documents()
+            logger.info(f"Found {len(all_docs)} documents in Supabase metadata")
+            
+            download_count = 0
+            for doc in all_docs:
+                # Determine local path
+                # Use original filename if possible, otherwise use stored filename or ID
+                safe_filename = doc.original_filename or doc.filename
+                local_path = documents_dir / safe_filename
+                
+                # Check if file exists; if not, download it
+                # NOTE: For now, we skip if it exists. Ideally, we'd check timestamps/hashes.
+                if not local_path.exists():
+                    logger.info(f"Downloading {safe_filename} from storage...")
+                    
+                    # Determine storage path
+                    # storage_path might be stored in DB, otherwise construct it
+                    # Format: {user_id}/{filename} or just {filename} depending on upload logic
+                    storage_path = doc.storage_path
+                    if not storage_path:
+                        # Fallback construction (match upload.py logic)
+                        storage_path = f"{doc.user_id}/{doc.filename}"
+                    
+                    file_content = memory.download_file(storage_path)
+                    
+                    if file_content:
+                        with open(local_path, "wb") as f:
+                            f.write(file_content)
+                        download_count += 1
+                        logger.info(f"Saved {safe_filename} to {local_path}")
+                    else:
+                        logger.warning(f"Failed to download content for {safe_filename}")
+                else:
+                    logger.debug(f"File {safe_filename} already exists locally")
+            
+            logger.info(f"Supabase sync complete. Downloaded {download_count} new files.")
+        else:
+            logger.warning("Supabase memory not enabled. Skipping sync.")
+            
+    except Exception as e:
+        logger.error(f"Failed to sync documents from Supabase: {e}")
+        # Continue execution? Or fail? 
+        # For now, log and continue, assuming maybe local files are enough or it's a temp connection issue.
     
     logger.info(
         "Starting Qdrant index build pipeline",
@@ -377,12 +442,71 @@ def build_and_save_index(
     )
     
     # Ingest documents
+    # Now that files are locally present, ingest_documents will find them
     chunks = ingest_documents(documents_dir, config=config)
     
     # Build index (automatically saves to Qdrant)
     vector_store = build_index(chunks, config)
     
     logger.info("Qdrant index build pipeline complete")
+    
+    return vector_store
+
+
+def add_document_to_index(
+    file_path: Path,
+    config: Config | None = None,
+):
+    """Add a single document to the existing Qdrant index.
+    
+    Args:
+        file_path: Path to the document file.
+        config: Configuration object.
+        
+    Returns:
+        QdrantVectorStore instance.
+    """
+    if config is None:
+        config = get_config()
+        
+    from src.ingest import ingest_single_document
+    from langchain_qdrant import QdrantVectorStore, FastEmbedSparse, RetrievalMode
+    
+    # Ingest only the new file
+    chunks = ingest_single_document(file_path, config=config)
+    
+    if not chunks:
+        logger.warning(f"No chunks to add for {file_path.name}")
+        return None
+
+    embeddings = get_embeddings(config)
+    client = get_qdrant_client(config)
+    
+    # Configure sparse embeddings for hybrid search
+    if config.qdrant.use_hybrid:
+        sparse_embeddings = FastEmbedSparse(model_name="Qdrant/bm25")
+        retrieval_mode = RetrievalMode.HYBRID
+    else:
+        sparse_embeddings = None
+        retrieval_mode = RetrievalMode.DENSE
+        
+    # Get existing vector store wrapper
+    vector_store = QdrantVectorStore(
+        client=client,
+        collection_name=config.qdrant.collection_name,
+        embedding=embeddings,
+        sparse_embedding=sparse_embeddings,
+        retrieval_mode=retrieval_mode,
+    )
+    
+    # Add documents (chunks) to the existing index
+    vector_store.add_documents(chunks)
+    
+    logger.info(
+        "Added document to index", 
+        file=file_path.name,
+        chunks=len(chunks)
+    )
     
     return vector_store
 

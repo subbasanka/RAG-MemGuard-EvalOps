@@ -1,5 +1,6 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useAuth } from '@clerk/clerk-react';
 import { ragApi } from '../api/client';
 import type { Message, Source } from '../types/api';
 
@@ -14,6 +15,61 @@ export function useChat() {
     const [isLoading, setIsLoading] = useState(false);
     const [streamingContent, setStreamingContent] = useState('');
     const [error, setError] = useState<Error | null>(null);
+
+    // Auth
+    const { getToken, isLoaded, isSignedIn } = useAuth();
+    const hasFetchedHistory = useRef(false);
+
+    // Load history on mount
+    useEffect(() => {
+        if (!isLoaded || !isSignedIn || hasFetchedHistory.current) return;
+
+        const loadHistory = async () => {
+            try {
+                const token = await getToken();
+                if (!token) return;
+
+                // Configure axios with token
+                const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8005';
+
+                // Fetch conversations
+                const response = await fetch(`${API_URL}/conversations`, {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+
+                if (response.ok) {
+                    const conversations = await response.json();
+                    if (conversations && conversations.length > 0) {
+                        // Get the latest conversation
+                        const latestId = conversations[0].id;
+
+                        const detailResponse = await fetch(`${API_URL}/conversations/${latestId}`, {
+                            headers: { 'Authorization': `Bearer ${token}` }
+                        });
+
+                        if (detailResponse.ok) {
+                            const detail = await detailResponse.json();
+                            // Map to Message type
+                            const historyMessages: Message[] = detail.messages.map((msg: any) => ({
+                                id: msg.id,
+                                role: msg.role,
+                                content: msg.content,
+                                sources: msg.sources || [],
+                                timestamp: new Date(msg.created_at)
+                            }));
+                            setMessages(historyMessages);
+                        }
+                    }
+                }
+            } catch (err) {
+                console.error("Failed to load chat history:", err);
+            } finally {
+                hasFetchedHistory.current = true;
+            }
+        };
+
+        loadHistory();
+    }, [isLoaded, isSignedIn, getToken]);
 
     const sendMessage = useCallback(async (content: string) => {
         const userMessage: Message = {
@@ -114,13 +170,43 @@ export function useConfig() {
 }
 
 /**
- * Hook for file upload
+ * Hook for file upload with direct Clerk token injection
  */
 export function useUpload(onSuccess?: () => void) {
     const queryClient = useQueryClient();
+    const { getToken } = useAuth();
 
     return useMutation({
-        mutationFn: (file: File) => ragApi.upload(file, true),
+        mutationFn: async (file: File) => {
+            // Get fresh token directly from Clerk
+            const token = await getToken();
+
+            // Create form data
+            const formData = new FormData();
+            formData.append('file', file);
+            formData.append('auto_index', 'true');
+
+            // Build headers with auth token
+            const headers: Record<string, string> = {};
+            if (token) {
+                headers['Authorization'] = `Bearer ${token}`;
+            }
+
+            // Make fetch call
+            const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8005';
+            const response = await fetch(`${API_URL}/upload`, {
+                method: 'POST',
+                headers,
+                body: formData,
+            });
+
+            if (!response.ok) {
+                const errorText = await response.text();
+                throw new Error(`Upload failed: ${response.status} - ${errorText}`);
+            }
+
+            return response.json();
+        },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['health'] });
             onSuccess?.();
@@ -144,24 +230,62 @@ export function useRebuildIndex(onSuccess?: () => void) {
 }
 
 /**
- * Hook for listing documents
+ * Hook for listing documents (with auth token)
  */
 export function useDocuments() {
+    const { getToken } = useAuth();
+
     return useQuery({
         queryKey: ['documents'],
-        queryFn: ragApi.listDocuments,
+        queryFn: async () => {
+            const token = await getToken();
+            const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8005';
+
+            const headers: Record<string, string> = {
+                'Content-Type': 'application/json',
+            };
+            if (token) {
+                headers['Authorization'] = `Bearer ${token}`;
+            }
+
+            const response = await fetch(`${API_URL}/documents`, { headers });
+            if (!response.ok) {
+                throw new Error('Failed to fetch documents');
+            }
+            return response.json();
+        },
         retry: false,
     });
 }
 
 /**
- * Hook for deleting a document
+ * Hook for deleting a document (with auth token)
  */
 export function useDeleteDocument(onSuccess?: () => void) {
     const queryClient = useQueryClient();
+    const { getToken } = useAuth();
 
     return useMutation({
-        mutationFn: (filename: string) => ragApi.deleteDocument(filename),
+        mutationFn: async (filename: string) => {
+            const token = await getToken();
+            const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8005';
+
+            const headers: Record<string, string> = {};
+            if (token) {
+                headers['Authorization'] = `Bearer ${token}`;
+            }
+
+            const response = await fetch(`${API_URL}/documents/${encodeURIComponent(filename)}`, {
+                method: 'DELETE',
+                headers,
+            });
+
+            if (!response.ok) {
+                const errorText = await response.text();
+                throw new Error(`Delete failed: ${response.status} - ${errorText}`);
+            }
+            return response.json();
+        },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['documents'] });
             queryClient.invalidateQueries({ queryKey: ['health'] });

@@ -56,3 +56,5 @@ backend/src/routes/__pycache__/
 backend/logs/
 backend/data/
 backend/.env
+backend/documents/*
+!backend/documents/README.md
