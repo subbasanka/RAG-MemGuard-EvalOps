@@ -1,119 +1,115 @@
-# RAG MemGuard EvalOps
+# RAG MemGuard EvalOps + Authentication
 
-A production-ready RAG (Retrieval-Augmented Generation) application with FastAPI backend and React frontend.
+A production-ready RAG (Retrieval-Augmented Generation) system with **LLM Safety Guardrails**, **Persistent Memory**, and **Authentication**.
 
-## Features
+## 🚀 Features
 
-- **Document Ingestion**: Upload and process PDF, TXT, and MD files
-- **Vector Search**: FAISS-powered semantic search with embeddings
-- **AI Chat**: Query your documents using LLM via OpenRouter
-- **Modern Frontend**: React + TypeScript + Tailwind CSS
-- **Production Ready**: Caching, logging, and error handling
+- **🔐 Authentication**: Secure user access via [Clerk](https://clerk.com).
+- **🛡️ Guardrails**: Input/Output safety checks (PII redaction, toxicity filtering, hallucination detection).
+- **💾 Memory**: Persistent conversation history and document storage via [Supabase](https://supabase.com).
+- **🧠 Advanced RAG**: Hybrid search using [Qdrant](https://qdrant.tech) (Dense + Sparse embeddings).
+- **⚡ Streaming**: Real-time AI responses using Server-Sent Events (SSE).
+- **📑 Document Processing**: Support for PDF, TXT, and Markdown ingestion.
 
-## Tech Stack
+## 🛠️ Tech Stack
 
 ### Backend
-- **FastAPI** - High-performance Python web framework
-- **LangChain** - LLM orchestration
-- **FAISS** - Vector similarity search
-- **Pydantic** - Data validation
-- **OpenRouter** - LLM API gateway
+- **FastAPI**: High-performance Python web framework
+- **LangChain**: LLM orchestration
+- **Qdrant**: Vector database (Hybrid Search)
+- **Supabase**: PostgreSQL (Conversations) + Storage (Documents)
+- **Guardrails**: Custom safety pipeline
 
 ### Frontend
-- **React 19** - UI framework
-- **TypeScript** - Type safety
-- **Vite** - Build tool
-- **Tailwind CSS** - Styling
-- **TanStack Query** - Data fetching
+- **React 19**: Modern UI framework
+- **TypeScript**: Type-safe development
+- **Clerk**: Authentication & User Management
+- **Tailwind CSS**: Styling
+- **Vite**: Build tool
 
-## Project Structure
+## 📁 Project Structure
 
 ```
-├── backend/                # Python FastAPI backend
-│   ├── src/               # Source code
-│   │   ├── server.py      # FastAPI entry point
-│   │   ├── routes/        # API endpoints
-│   │   ├── rag_chat.py    # Core RAG logic
-│   │   ├── build_index.py # FAISS index management
-│   │   └── ingest.py      # Document processing
-│   ├── config.yaml        # Application settings
-│   ├── requirements.txt   # Python dependencies
-│   └── .env               # Environment variables (git-ignored)
-├── frontend/              # React frontend
-│   ├── src/               # Source code
-│   └── package.json       # Node dependencies
-└── README.md
+├── backend/
+│   ├── src/
+│   │   ├── auth.py          # Clerk JWT Verification
+│   │   ├── guardrails.py    # Safety Logic
+│   │   ├── memory.py        # Supabase Integration
+│   │   ├── rag_chat.py      # Main RAG Assistant
+│   │   └── routes/          # API Endpoints
+│   ├── config.yaml          # Settings
+│   └── supabase_schema.sql  # Database Setup
+├── frontend/
+│   ├── src/
+│   │   ├── api/             # API Client
+│   │   ├── hooks/           # Auth & Chat Hooks
+│   │   ├── pages/           # UI Pages
+│   │   └── components/      # Shared Components
+└── docs/                    # Detailed Documentation
 ```
 
-## Getting Started
+## 📖 Documentation
+
+Detailed documentation is available in the `docs/` directory:
+
+- [**Setup Guide**](./docs/README.md)
+- [**Authentication**](./docs/authentication.md)
+- [**Guardrails**](./docs/guardrails.md)
+- [**Memory & Storage**](./docs/memory.md)
+- [**API Reference**](./docs/api-reference.md)
+
+## 🚦 Getting Started
 
 ### Prerequisites
-
 - Python 3.11+
 - Node.js 18+
-- OpenRouter API key
+- Accounts: [Clerk](https://clerk.com), [Supabase](https://supabase.com), [OpenRouter](https://openrouter.ai), [Qdrant](https://qdrant.tech)
 
-### Backend Setup
+### 1. Backend Setup
 
 ```bash
 cd backend
-
-# Create virtual environment
 python -m venv venv
 venv\Scripts\activate  # Windows
 
-# Install dependencies
 pip install -r requirements.txt
-
-# Configure environment
 cp .env.example .env
-# Edit .env and add your OPENROUTER_API_KEY
-
-# Run the server
-python -m src.server
-
-# Run the server with uvicorn reload
-uvicorn src.server:app --reload --port 8000
 ```
 
-### Frontend Setup
+**Edit `.env` with your keys:**
+```env
+OPENROUTER_API_KEY=sk-or-v1-...
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_KEY=your-service-role-key
+CLERK_DOMAIN=your-app.clerk.accounts.dev
+QDRANT_URL=https://your-cluster.qdrant.tech
+QDRANT_API_KEY=your-api-key
+```
+
+Run the server:
+```bash
+uvicorn src.server:app --reload --port 8005
+```
+
+### 2. Frontend Setup
 
 ```bash
 cd frontend
-
-# Install dependencies
 npm install
+cp .env.example .env.local
+```
 
-# Run development server
+**Edit `.env.local`:**
+```env
+VITE_CLERK_PUBLISHABLE_KEY=pk_test_...
+VITE_API_URL=http://localhost:8005
+```
+
+Run the app:
+```bash
 npm run dev
 ```
 
-## Configuration
-
-### Environment Variables (`backend/.env`)
-
-| Variable | Description | Required |
-|----------|-------------|----------|
-| `OPENROUTER_API_KEY` | OpenRouter API key | Yes |
-| `OPENAI_API_KEY` | OpenAI key (if using OpenAI embeddings) | No |
-| `RAG_ENVIRONMENT` | `development` / `production` | No |
-
-### Application Settings (`backend/config.yaml`)
-
-- LLM model and parameters
-- Chunking settings
-- Embedding provider
-- Retrieval parameters
-- Logging configuration
-
-## API Endpoints
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/health` | GET | Health check |
-| `/api/query` | POST | Query documents |
-| `/api/upload` | POST | Upload documents |
-
-## License
+## 📄 License
 
 MIT
