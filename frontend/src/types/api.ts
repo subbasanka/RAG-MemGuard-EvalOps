@@ -74,3 +74,23 @@ export interface StreamChunk {
     error?: string;
 }
 
+export interface Conversation {
+    id: string;
+    user_id: string;
+    title?: string;
+    created_at: string;
+    updated_at: string;
+    message_count: number;
+}
+
+export interface ConversationWithMessages extends Conversation {
+    messages: {
+        id: string;
+        role: 'user' | 'assistant';
+        content: string;
+        sources?: Source[];
+        created_at: string;
+    }[];
+}
+
+
