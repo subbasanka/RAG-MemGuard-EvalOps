@@ -6,6 +6,10 @@ import { setAuthToken } from '../api/client';
  * Hook to sync Clerk auth token with the API client.
  * Call this once in your App component to auto-sync tokens.
  * 
+ * Note: Most authenticated API calls now use Clerk's getToken() directly
+ * in their respective hooks. This hook maintains a cached token for
+ * operations that still use the axios client (like streaming).
+ * 
  * @example
  * function App() {
  *   useAuthSetup();
@@ -22,7 +26,7 @@ export function useAuthSetup() {
                     const token = await getToken();
                     setAuthToken(token);
                 } catch (error) {
-                    console.error('Failed to get auth token:', error);
+                    console.error('[Auth] Failed to get auth token:', error);
                     setAuthToken(null);
                 }
             } else {

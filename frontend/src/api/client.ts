@@ -1,9 +1,9 @@
 import axios from 'axios';
-import type { QueryRequest, QueryResponse, HealthResponse, UploadResponse, ConfigResponse, StreamChunk } from '../types/api';
+import type { QueryRequest, QueryResponse, HealthResponse, UploadResponse, ConfigResponse, StreamChunk, DocumentListResponse, Conversation, ConversationWithMessages } from '../types/api';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8005';
 
-// Store for auth token (set by useAuthenticatedApi hook)
+// Store for auth token (set by useAuthSetup hook, used for streaming)
 let authToken: string | null = null;
 
 /**
@@ -13,11 +13,6 @@ let authToken: string | null = null;
 export const setAuthToken = (token: string | null) => {
     authToken = token;
 };
-
-/**
- * Get current auth token.
- */
-export const getAuthToken = () => authToken;
 
 const api = axios.create({
     baseURL: API_BASE_URL,
@@ -44,6 +39,17 @@ export const ragApi = {
     // Get configuration
     config: async (): Promise<ConfigResponse> => {
         const response = await api.get<ConfigResponse>('/config');
+        return response.data;
+    },
+
+    // Conversations
+    listConversations: async (): Promise<Conversation[]> => {
+        const response = await api.get<Conversation[]>('/conversations');
+        return response.data;
+    },
+
+    getConversation: async (id: string): Promise<ConversationWithMessages> => {
+        const response = await api.get<ConversationWithMessages>(`/conversations/${id}`);
         return response.data;
     },
 
@@ -110,33 +116,29 @@ export const ragApi = {
         }
     },
 
-    // Upload a document
-    upload: async (file: File, autoIndex: boolean = true): Promise<UploadResponse> => {
-        const formData = new FormData();
-        formData.append('file', file);
-        formData.append('auto_index', String(autoIndex));
-
-        const response = await api.post<UploadResponse>('/upload', formData, {
-            headers: {
-                'Content-Type': 'multipart/form-data',
-            },
-        });
-        return response.data;
-    },
-
     // Rebuild index
     rebuildIndex: async (): Promise<{ status: string; message: string }> => {
         const response = await api.post('/index/rebuild');
         return response.data;
     },
 
-    // List uploaded documents
+    // Note: upload, listDocuments, and deleteDocument are now handled directly in hooks
+    // with fresh Clerk tokens. These remain for backward compatibility.
+    upload: async (file: File, autoIndex: boolean = true): Promise<UploadResponse> => {
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('auto_index', String(autoIndex));
+        const response = await api.post<UploadResponse>('/upload', formData, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        return response.data;
+    },
+
     listDocuments: async (): Promise<DocumentListResponse> => {
         const response = await api.get<DocumentListResponse>('/documents');
         return response.data;
     },
 
-    // Delete a document
     deleteDocument: async (filename: string): Promise<{ status: string; message: string }> => {
         const response = await api.delete(`/documents/${encodeURIComponent(filename)}`);
         return response.data;
