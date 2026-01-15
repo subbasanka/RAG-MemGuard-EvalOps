@@ -38,3 +38,6 @@ guardrails-ai>=0.5.0
 # Authentication (Clerk JWT verification)
 PyJWT>=2.8.0
 cryptography>=42.0.0
+
+# Memory (Supabase for conversation storage)
+supabase>=2.0.0

@@ -343,7 +343,66 @@ def ingest_documents(
     logger.info(
         "Document ingestion complete",
         total_chunks=len(chunks),
+        total_documents=len(documents),
     )
+    
+    return chunks
+
+
+def ingest_single_document(
+    file_path: Path,
+    chunk_size: int | None = None,
+    chunk_overlap: int | None = None,
+    config: Config | None = None,
+) -> List[Document]:
+    """Ingest a single document and chunk it.
+    
+    Args:
+        file_path: Path to the specific document file.
+        chunk_size: Characters per chunk.
+        chunk_overlap: Overlap between chunks.
+        config: Configuration object.
+        
+    Returns:
+        List of chunked Document objects.
+    """
+    if config is None:
+        config = get_config()
+
+    if not file_path.exists():
+        raise DocumentError(
+            f"File not found: {file_path}", 
+            code=ErrorCode.DOCUMENTS_NOT_FOUND,
+            details={"path": str(file_path)}
+        )
+
+    logger.info(f"Ingesting single document: {file_path.name}")
+    
+    # Determine loader
+    ext = file_path.suffix.lower()
+    loaders = {
+        ".pdf": load_pdf,
+        ".txt": load_text,
+        ".md": load_markdown,
+    }
+    
+    loader_func = loaders.get(ext)
+    if not loader_func:
+        raise DocumentError(
+            f"Unsupported file extension: {ext}",
+            code=ErrorCode.DOCUMENT_LOAD_FAILED,
+            details={"path": str(file_path)}
+        )
+        
+    documents = loader_func(file_path)
+    if not documents:
+         raise DocumentError(
+            f"No content loaded from {file_path}",
+            code=ErrorCode.DOCUMENT_LOAD_FAILED
+        )
+
+    # Chunk the documents
+    chunks = chunk_documents(documents, chunk_size, chunk_overlap, config)
     
     return chunks
 

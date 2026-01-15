@@ -1,16 +1,54 @@
 import { Upload, RefreshCw, FolderOpen, CheckCircle, FileText, Trash2, File } from 'lucide-react';
 import { useState, useCallback } from 'react';
 import { Button } from '../components/ui';
-import { useUpload, useRebuildIndex, useHealth, useDocuments, useDeleteDocument } from '../hooks/useRag';
-import { useQueryClient } from '@tanstack/react-query';
+import { useRebuildIndex, useHealth, useDocuments, useDeleteDocument } from '../hooks/useRag';
+import { useQueryClient, useMutation } from '@tanstack/react-query';
+import { useAuth } from '@clerk/clerk-react';
+import type { DocumentInfo } from '../api/client';
 
 export function DocumentsPage() {
     const [dragActive, setDragActive] = useState(false);
     const queryClient = useQueryClient();
+    const { getToken } = useAuth();
 
-    const uploadMutation = useUpload(() => {
-        queryClient.invalidateQueries({ queryKey: ['documents'] });
+    // Upload mutation with Clerk auth token
+    const uploadMutation = useMutation({
+        mutationFn: async (file: File) => {
+            // Get token directly from Clerk
+            const token = await getToken();
+
+            // Create form data
+            const formData = new FormData();
+            formData.append('file', file);
+            formData.append('auto_index', 'true');
+
+            // Build headers with auth token
+            const headers: Record<string, string> = {};
+            if (token) {
+                headers['Authorization'] = `Bearer ${token}`;
+            }
+
+            // Make fetch call
+            const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8005';
+            const response = await fetch(`${API_URL}/upload`, {
+                method: 'POST',
+                headers,
+                body: formData,
+            });
+
+            if (!response.ok) {
+                const errorText = await response.text();
+                throw new Error(`Upload failed: ${response.status} - ${errorText}`);
+            }
+
+            return response.json();
+        },
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['health'] });
+            queryClient.invalidateQueries({ queryKey: ['documents'] });
+        },
     });
+
     const rebuildMutation = useRebuildIndex();
     const deleteMutation = useDeleteDocument();
     const { data: health, refetch: refetchHealth } = useHealth();
@@ -112,10 +150,10 @@ export function DocumentsPage() {
                 onDragOver={handleDrag}
                 onDrop={handleDrop}
                 className={`relative border-2 border-dashed rounded-2xl p-12 text-center transition-all ${dragActive
-                        ? 'border-black dark:border-white bg-slate-50 dark:bg-slate-800'
-                        : uploadMutation.isPending
-                            ? 'border-amber-400 bg-amber-50 dark:bg-amber-500/5'
-                            : 'border-slate-300 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-600'
+                    ? 'border-black dark:border-white bg-slate-50 dark:bg-slate-800'
+                    : uploadMutation.isPending
+                        ? 'border-amber-400 bg-amber-50 dark:bg-amber-500/5'
+                        : 'border-slate-300 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-600'
                     }`}
             >
                 <input
@@ -145,8 +183,8 @@ export function DocumentsPage() {
                 <div className="flex items-center justify-between">
                     <div className="flex items-center gap-4">
                         <div className={`w-12 h-12 rounded-xl flex items-center justify-center ${health?.index_loaded
-                                ? 'bg-emerald-100 dark:bg-emerald-500/10'
-                                : 'bg-slate-100 dark:bg-slate-800'
+                            ? 'bg-emerald-100 dark:bg-emerald-500/10'
+                            : 'bg-slate-100 dark:bg-slate-800'
                             }`}>
                             <FolderOpen className={`w-6 h-6 ${health?.index_loaded ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'
                                 }`} />
@@ -161,8 +199,8 @@ export function DocumentsPage() {
                         </div>
                     </div>
                     <div className={`px-4 py-2 rounded-lg text-sm font-medium ${health?.index_loaded
-                            ? 'bg-emerald-100 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                        ? 'bg-emerald-100 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
                         }`}>
                         {health?.index_loaded ? 'Ready' : 'Empty'}
                     </div>
@@ -184,7 +222,7 @@ export function DocumentsPage() {
                         </div>
                     ) : documentsData?.documents && documentsData.documents.length > 0 ? (
                         <div className="space-y-2">
-                            {documentsData.documents.map((doc) => (
+                            {documentsData.documents.map((doc: DocumentInfo) => (
                                 <div
                                     key={doc.filename}
                                     className="flex items-center gap-4 p-3 bg-white dark:bg-slate-800/50 rounded-lg border border-slate-200 dark:border-slate-700 group"

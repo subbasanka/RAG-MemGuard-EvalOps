@@ -205,9 +205,9 @@ def build_prompt(query: str, sources: List[RetrievalResult]) -> str:
     if not sources:
         return f"""You are a helpful assistant. The user asked: "{query}"
 
-Unfortunately, no relevant documents were found to answer this question.
-
-Respond with: "I don't know based on the provided documents."
+No relevant documents were found in the knowledge base. 
+- If this is a general question or greeting (e.g. "hi", "hello", "help"), answer it helpfully and politely.
+- If this is a specific question about the documents or project that you cannot answer without context, say: "I don't find any relevant information in your uploaded documents to answer that."
 """
     
     # Build context section with citations
@@ -221,18 +221,21 @@ Respond with: "I don't know based on the provided documents."
     return f"""You are a helpful assistant that answers questions based on the provided document context.
 
 IMPORTANT RULES:
-1. Only use information from the provided context to answer the question.
-2. Include citations in your answer using this format: [source:filename#page|chunk]
-3. You MUST cite the specific source for each fact you mention.
-4. If the context doesn't contain enough information to answer, say "I don't know based on the provided documents."
-5. NEVER fabricate or make up citations. Only cite sources that appear in the context below.
+1. PRIMARY GOAL: Use information from the provided context to answer the question.
+2. CITATIONS: Include citations in your answer using this format: [source:filename#page|chunk]
+3. MISSING CONTEXT: If the context doesn't contain enough information to answer the specific question, you may say "I don't know based on the provided documents," BUT you are allowed to handle general greetings and conversational pleasantries (like "Hello", "Thanks") normally.
+4. HONESTY: NEVER fabricate citations or facts.
 
 CONTEXT:
 {context}
 
 USER QUESTION: {query}
 
-Provide a clear, well-cited answer based ONLY on the context above."""
+Output Structure: 
+- Provide a clear, well-cited answer based on the context above.
+- If the question is a generic greeting, answer politely without forcing a context check.
+- Format your response using bullet points, tables, and headers as necessary."""
+
 
 
 @with_circuit_breaker("openrouter", failure_threshold=5, recovery_timeout=60.0)
