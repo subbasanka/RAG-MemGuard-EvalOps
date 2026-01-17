@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Header
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from src.auth import get_current_user, ClerkUser
 from src.dependencies import require_assistant
 from src.exceptions import RAGException, ValidationError
 from src.logging_config import get_logger
@@ -57,53 +58,37 @@ def get_memory():
 async def query(
     request: QueryRequest, 
     assistant: RAGAssistant = Depends(require_assistant),
-    authorization: str | None = None  # Auth header injected by FastAPI
-):
-    """Query the RAG assistant with a question."""
-    from fastapi import Header
-    # Note: We don't put Header(None) in the signature above to avoid Pydantic validation issues 
-    # if it's not strictly required by dependants, but we could. 
-    # Ideally, we should use a dependency or read from request.
-    pass
-
-@router.post("", response_model=QueryResponse)
-async def query(
-    request: QueryRequest, 
-    assistant: RAGAssistant = Depends(require_assistant),
-    authorization: str | None = Header(None)
+    user: ClerkUser = Depends(get_current_user)
 ):
     """Query the RAG assistant with a question."""
     try:
         # 1. Answer the question
         response = assistant.ask(request.query, top_k=request.top_k)
         
-        # 2. Persist to memory if user is authenticated
-        if authorization:
-            try:
-                from src.auth import get_current_user
-                user = await get_current_user(authorization)
-                memory = get_memory()
+        # 2. Persist to memory
+        try:
+            memory = get_memory()
+            
+            if memory.enabled:
+                # Find existing conversation or create new one
+                # For simplicity in this stateless UI, we'll try to find the "latest" one
+                conversations = memory.list_conversations(user.user_id, limit=1)
+                if conversations:
+                    conversation_id = conversations[0].id
+                else:
+                    conv = memory.create_conversation(user.user_id, title="New Conversation")
+                    conversation_id = conv.id
                 
-                if memory.enabled and user:
-                    # Find existing conversation or create new one
-                    # For simplicity in this stateless UI, we'll try to find the "latest" one
-                    conversations = memory.list_conversations(user.user_id, limit=1)
-                    if conversations:
-                        conversation_id = conversations[0].id
-                    else:
-                        conv = memory.create_conversation(user.user_id, title="New Conversation")
-                        conversation_id = conv.id
-                    
-                    # Store User Query
-                    memory.add_message(conversation_id, "user", request.query)
-                    
-                    # Store AI Response
-                    sources_meta = [s.to_dict() for s in response.sources]
-                    memory.add_message(conversation_id, "assistant", response.answer, sources=sources_meta)
-                    
-                    logger.info(f"Persisted chat interaction for user {user.user_id}")
-            except Exception as e:
-                logger.warning(f"Failed to persist chat history: {e}")
+                # Store User Query
+                memory.add_message(conversation_id, "user", request.query)
+                
+                # Store AI Response
+                sources_meta = [s.to_dict() for s in response.sources]
+                memory.add_message(conversation_id, "assistant", response.answer, sources=sources_meta)
+                
+                logger.info(f"Persisted chat interaction for user {user.user_id}")
+        except Exception as e:
+            logger.warning(f"Failed to persist chat history: {e}")
         
         sources_data = [
             Source(
@@ -135,7 +120,7 @@ async def query(
 async def query_stream(
     request: QueryRequest, 
     assistant: RAGAssistant = Depends(require_assistant),
-    authorization: str | None = Header(None)
+    user: ClerkUser = Depends(get_current_user)
 ):
     """Stream the RAG assistant response as Server-Sent Events."""
     
@@ -154,13 +139,11 @@ async def query_stream(
                 yield f"data: {json.dumps(data)}\n\n"
             
             # Persist after streaming completes
-            if authorization and full_answer:
+            if full_answer:
                 try:
-                    from src.auth import get_current_user
-                    user = await get_current_user(authorization)
                     memory = get_memory()
                     
-                    if memory.enabled and user:
+                    if memory.enabled:
                         # Find or create conversation (same logic as sync)
                         conversations = memory.list_conversations(user.user_id, limit=1)
                         if conversations:
