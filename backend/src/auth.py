@@ -1,15 +1,17 @@
 """Clerk authentication module for FastAPI.
 
 Provides JWT verification for Clerk-authenticated requests.
-Uses simple base64 decoding to extract user ID from JWT payload.
+Verifies RS256 signatures via Clerk's JWKS endpoint when CLERK_DOMAIN is set.
+Falls back to unverified decode in development (clerk.enabled = False) with a warning.
 """
 
-import os
 import base64
 import json
-import hashlib
 from datetime import datetime
 from typing import Optional
+
+import jwt
+from jwt import PyJWKClient, InvalidTokenError
 
 from fastapi import Depends, HTTPException, Header, status
 from pydantic import BaseModel
@@ -18,6 +20,19 @@ from src.logging_config import get_logger
 from src.memory import get_supabase_client
 
 logger = get_logger(__name__)
+
+_jwks_client: Optional[PyJWKClient] = None
+
+
+def _get_jwks_client() -> Optional[PyJWKClient]:
+    global _jwks_client
+    if _jwks_client is None:
+        from src.config import get_config
+        config = get_config()
+        if config.clerk.enabled and config.clerk.domain:
+            jwks_url = f"https://{config.clerk.domain}/.well-known/jwks.json"
+            _jwks_client = PyJWKClient(jwks_url, cache_keys=True)
+    return _jwks_client
 
 
 class ClerkUser(BaseModel):
@@ -28,57 +43,73 @@ class ClerkUser(BaseModel):
     last_name: Optional[str] = None
 
 
-def get_user_id_from_header(authorization: str = None) -> str:
-    """Extract user ID from authorization header.
-    
-    Decodes JWT payload (base64) to extract the 'sub' claim which contains
-    the Clerk user ID.
-    
-    Args:
-        authorization: The Authorization header value (Bearer token)
-        
-    Returns:
-        User ID string or None if not authenticated
+def _sanitize_user_id(raw: str) -> str:
+    clean = raw.replace("user_", "").replace("-", "").replace("_", "")[:16]
+    return f"usr_{clean}"
+
+
+def _verify_token(token: str) -> dict:
+    """Verify JWT signature and return payload.
+
+    When Clerk is configured: full RS256 cryptographic verification via JWKS.
+    When Clerk is not configured (dev mode): decode without signature check,
+    logging a prominent warning so the gap is never silent.
     """
-    if authorization and authorization.startswith('Bearer '):
-        try:
-            # Extract JWT token
-            token = authorization.replace('Bearer ', '')
-            
-            # Decode JWT payload (without verification for now)
-            # JWT structure: header.payload.signature
-            parts = token.split('.')
-            if len(parts) >= 2:
-                # Decode the payload (second part)
-                payload = parts[1]
-                # Add padding if needed for base64 decoding
-                payload += '=' * (4 - len(payload) % 4)
-                decoded_payload = base64.urlsafe_b64decode(payload)
-                payload_data = json.loads(decoded_payload)
-                
-                # Extract user ID from Clerk JWT payload
-                # Clerk typically stores user ID in 'sub' field
-                user_id = payload_data.get('sub', payload_data.get('user_id', None))
-                
-                if user_id:
-                    # Clean user ID to make it DB-safe
-                    clean_user_id = user_id.replace('user_', '').replace('-', '').replace('_', '')[:16]
-                    final_user_id = f"usr_{clean_user_id}" 
-                    return final_user_id
-            
-            # Fallback to hash if JWT parsing fails or no sub
-            user_id = hashlib.md5(token.encode()).hexdigest()[:12]
-            return f"usr_{user_id}"
-            
-        except Exception as e:
-            logger.warning(f"JWT parsing failed: {e}, falling back to hash")
-            # Fallback to hash method
-            token = authorization.replace('Bearer ', '')
-            user_id = hashlib.md5(token.encode()).hexdigest()[:12]
-            return f"usr_{user_id}"
-    else:
-        # Anonymous user
-        return "anonymous"
+    client = _get_jwks_client()
+    if client is not None:
+        signing_key = client.get_signing_key_from_jwt(token)
+        return jwt.decode(
+            token,
+            signing_key.key,
+            algorithms=["RS256"],
+            options={"verify_aud": False},
+        )
+
+    # Dev / no-Clerk path — decode only, never in production
+    logger.warning(
+        "CLERK_DOMAIN not configured — JWT signature is NOT verified. "
+        "Set CLERK_DOMAIN in .env before deploying to production."
+    )
+    parts = token.split(".")
+    if len(parts) < 2:
+        raise InvalidTokenError("Malformed JWT: expected at least two segments")
+    padded = parts[1] + "=" * (4 - len(parts[1]) % 4)
+    return json.loads(base64.urlsafe_b64decode(padded))
+
+
+def get_user_id_from_header(authorization: Optional[str]) -> str:
+    """Extract and return a sanitized user ID from the Authorization header.
+
+    Raises HTTPException (401) if the header is absent, the token is malformed,
+    or the 'sub' claim is missing.
+    """
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authorization header required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    token = authorization[len("Bearer "):]
+    try:
+        payload = _verify_token(token)
+    except InvalidTokenError as exc:
+        logger.warning("JWT verification failed: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired authentication token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    raw_id = payload.get("sub") or payload.get("user_id")
+    if not raw_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token missing subject claim",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    return _sanitize_user_id(raw_id)
 
 
 def get_or_create_user_in_db(user_id: str) -> dict:
@@ -126,67 +157,26 @@ def get_or_create_user_in_db(user_id: str) -> dict:
 
 
 async def get_current_user(authorization: Optional[str] = Header(None)) -> ClerkUser:
-    """Get authenticated user from authorization header.
-    
-    Args:
-        authorization: The Authorization header value (Bearer token)
-        
-    Returns:
-        ClerkUser object with user_id
-        
-    Raises:
-        HTTPException: If authorization is missing or invalid
-    """
-    if not authorization:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authorization header required",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    
+    """FastAPI dependency — requires a valid authenticated user."""
     user_id = get_user_id_from_header(authorization)
-    
-    if not user_id or user_id == "anonymous":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authentication token",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    
-    # Get or create user in database
     db_user = get_or_create_user_in_db(user_id)
-    
-    logger.info(f"Authenticated user: {user_id}")
-    
+    logger.info("Authenticated user: %s", user_id)
     return ClerkUser(user_id=user_id)
 
 
 async def get_optional_user(
-    authorization: str = Header(None, description="Bearer token"),
+    authorization: Optional[str] = Header(None),
 ) -> Optional[ClerkUser]:
-    """FastAPI dependency for optional authentication.
-    
-    Returns None if no token provided, user if valid token.
-    
-    Usage:
-        @app.get("/public-or-private")
-        async def route(user: Optional[ClerkUser] = Depends(get_optional_user)):
-            if user:
-                return {"message": f"Hello {user.user_id}"}
-            return {"message": "Hello anonymous"}
-    """
+    """FastAPI dependency — returns None when no Authorization header is present."""
     if not authorization:
-        logger.debug("No Authorization header received")
         return None
-    
-    user_id = get_user_id_from_header(authorization)
-    
-    if user_id:
-        logger.info(f"Authenticated user (optional): {user_id}")
-        return ClerkUser(user_id=user_id)
-    
-    logger.warning("Failed to extract user from token")
-    return None
+    try:
+        user_id = get_user_id_from_header(authorization)
+    except HTTPException:
+        logger.warning("Optional auth: invalid token, treating as anonymous")
+        return None
+    logger.info("Authenticated user (optional): %s", user_id)
+    return ClerkUser(user_id=user_id)
 
 
 def require_auth():
