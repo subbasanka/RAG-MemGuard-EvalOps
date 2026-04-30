@@ -9,11 +9,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 cd backend
 
-# Activate virtualenv (Windows)
-venv\Scripts\activate
+# Install dependencies (preferred)
+uv sync --dev
 
-# Install dependencies
-pip install -r requirements.txt
+# Activate the uv-managed virtualenv (Windows)
+.venv\Scripts\activate
+
+# Legacy: activate manually created venv
+# venv\Scripts\activate
+# pip install -r requirements.txt
 
 # Run server (development)
 uvicorn src.server:app --reload --port 8005
