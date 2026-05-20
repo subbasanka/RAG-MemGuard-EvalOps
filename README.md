@@ -144,9 +144,15 @@ A production-ready RAG (Retrieval-Augmented Generation) system with **LLM Safety
 
 ```bash
 cd backend
+uv sync --dev      # installs all deps + creates .venv
+cp .env.example .env
+```
+
+Or with plain pip:
+```bash
+cd backend
 python -m venv venv
 venv\Scripts\activate  # Windows
-
 pip install -r requirements.txt
 cp .env.example .env
 ```

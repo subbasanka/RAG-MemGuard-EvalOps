@@ -1,0 +1,52 @@
+[project]
+name = "rag-memguard-evalops"
+version = "0.1.0"
+description = "Production-ready RAG system with guardrails, memory, and authentication"
+requires-python = ">=3.11"
+dependencies = [
+    # LangChain
+    "langchain>=0.3.0",
+    "langchain-community>=0.3.0",
+    "langchain-openai>=0.2.0",
+    "langchain-text-splitters>=0.3.0",
+    # Vector store (Qdrant hybrid search)
+    "qdrant-client>=1.7.0",
+    "langchain-qdrant>=0.1.0",
+    "fastembed>=0.2.0",
+    # Document loaders
+    "pypdf>=4.0.0",
+    # Embeddings
+    "sentence-transformers>=3.0.0",
+    # Configuration
+    "python-dotenv>=1.0.0",
+    "pyyaml>=6.0.0",
+    "pydantic>=2.0.0",
+    "pydantic-settings>=2.0.0",
+    # API server
+    "fastapi>=0.109.0",
+    "uvicorn>=0.27.0",
+    "python-multipart>=0.0.6",
+    # Resilience & observability
+    "tenacity>=8.2.0",
+    "structlog>=24.0.0",
+    "cachetools>=5.3.0",
+    "bleach>=6.1.0",
+    # Guardrails
+    "guardrails-ai>=0.5.0",
+    # Authentication (Clerk JWT)
+    "PyJWT>=2.8.0",
+    "cryptography>=42.0.0",
+    # Memory (Supabase)
+    "supabase>=2.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.0",
+    "pytest-asyncio>=1.0.0",
+    "httpx>=0.27.0",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
