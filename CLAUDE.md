@@ -115,3 +115,26 @@ All tests live in `backend/tests/` and must be run from the `backend/` directory
 ### Database Schema
 
 The Supabase schema is in `backend/supabase_schema.sql`. Three tables: `conversations`, `messages` (FK → conversations with CASCADE delete), `user_documents`. Row-Level Security policies enforce user isolation using `request.jwt.claims` → `sub`. The service role key in `SUPABASE_KEY` bypasses RLS for server-side operations.
+
+
+## Portfolio & Career Context
+
+This project is being polished as a flagship portfolio piece for an AI Engineer job transition.
+
+### Key improvements in progress:
+- [ ] Deploy backend on Railway/Render, frontend on Vercel — get a live demo URL
+- [ ] Add LangSmith tracing as an optional observability layer alongside existing EvalOps
+- [ ] Record a Loom walkthrough of the guardrails dashboard and observability page
+- [ ] Add this project as a featured project on portfolio site
+
+### What makes this project stand out (use in READMEs, descriptions):
+- Production-grade RAG with hybrid search (dense + sparse BM25 via Qdrant)
+- Full guardrails pipeline: PII redaction, toxicity filtering, prompt injection, hallucination detection
+- Auth (Clerk + JWT), persistent memory (Supabase), query caching, circuit breaker
+- React 19 + TypeScript frontend with streaming SSE responses
+- 13 test files covering unit, integration, and e2e
+
+### Hiring target context:
+- Role: AI/LLM Application Developer + MLOps
+- Target companies: AI startups (Series A/B), life sciences AI (Veeva, IQVIA, Tempus, Flatiron)
+- Avoid: roles titled "ML Engineer" (skews classical ML)
