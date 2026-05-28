@@ -19,12 +19,12 @@ chunking:
 
 # Embeddings Settings
 embeddings:
-  # Provider: "sentence-transformers" (local, free) or "openai" (requires API key)
-  provider: "sentence-transformers"
+  # Provider: "fastembed" (local ONNX, free) or "openai" (requires API key)
+  provider: "fastembed"
   # Model name for the chosen provider
-  # For sentence-transformers: "all-MiniLM-L6-v2", "all-mpnet-base-v2", etc.
+  # For fastembed: "sentence-transformers/all-MiniLM-L6-v2", "BAAI/bge-small-en-v1.5", etc.
   # For openai: "text-embedding-3-small", "text-embedding-3-large", etc.
-  model: "all-MiniLM-L6-v2"
+  model: "sentence-transformers/all-MiniLM-L6-v2"
   batch_size: 32                     # Batch size for embedding generation
 
 # Paths

@@ -85,7 +85,7 @@ def get_embeddings(config: Config | None = None) -> Embeddings:
     """Get the configured embeddings model.
     
     Supports two providers:
-    - sentence-transformers: Local embeddings using HuggingFace models (free)
+    - fastembed: Local ONNX embeddings (free, no PyTorch required)
     - openai: OpenAI embeddings API (requires OPENAI_API_KEY)
     
     Args:
@@ -104,18 +104,16 @@ def get_embeddings(config: Config | None = None) -> Embeddings:
     model = config.embeddings.model
     
     try:
-        if provider == "sentence-transformers":
-            from langchain_community.embeddings import HuggingFaceEmbeddings
-            
+        if provider == "fastembed":
+            from langchain_community.embeddings import FastEmbedEmbeddings
+
             logger.info(
-                "Initializing sentence-transformers embeddings",
+                "Initializing fastembed embeddings",
                 model=model,
             )
-            
-            base_embeddings = HuggingFaceEmbeddings(
+
+            base_embeddings = FastEmbedEmbeddings(
                 model_name=model,
-                model_kwargs={"device": "cpu"},
-                encode_kwargs={"normalize_embeddings": True},
             )
         
         elif provider == "openai":
@@ -137,7 +135,7 @@ def get_embeddings(config: Config | None = None) -> Embeddings:
             raise EmbeddingError(
                 f"Unsupported embeddings provider: {provider}",
                 code=ErrorCode.EMBEDDING_PROVIDER_ERROR,
-                details={"provider": provider, "supported": ["sentence-transformers", "openai"]},
+                details={"provider": provider, "supported": ["fastembed", "openai"]},
             )
         
         # Wrap with caching

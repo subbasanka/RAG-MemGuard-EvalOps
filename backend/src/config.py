@@ -85,12 +85,12 @@ class ChunkingConfig(BaseModel):
 class EmbeddingsConfig(BaseModel):
     """Embeddings configuration settings."""
     
-    provider: Literal["sentence-transformers", "openai"] = Field(
-        default="sentence-transformers",
+    provider: Literal["fastembed", "openai"] = Field(
+        default="fastembed",
         description="Embeddings provider",
     )
     model: str = Field(
-        default="all-MiniLM-L6-v2",
+        default="sentence-transformers/all-MiniLM-L6-v2",
         description="Embedding model name",
     )
     batch_size: int = Field(
@@ -265,7 +265,7 @@ class Config(BaseModel):
         if self.embeddings.provider == "openai" and not self.openai_api_key:
             raise ConfigurationError(
                 "OPENAI_API_KEY is required when using OpenAI embeddings. "
-                "Set it in your .env file or switch to 'sentence-transformers'.",
+                "Set it in your .env file or switch to 'fastembed'.",
                 code=ErrorCode.API_KEY_MISSING,
             )
     

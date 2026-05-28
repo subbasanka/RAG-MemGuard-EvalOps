@@ -8,6 +8,7 @@ metrics, and proper error handling.
 from dotenv import load_dotenv
 load_dotenv()
 
+import os
 import time
 from contextlib import asynccontextmanager
 
@@ -58,10 +59,12 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+cors_origins = os.environ.get("CORS_ORIGINS", "*").split(",")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
+    allow_origins=cors_origins,
+    allow_credentials=cors_origins != ["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -97,8 +100,10 @@ app.include_router(conversations_router)
 
 # --- Entry Point ---
 
-def run_server(host: str = "0.0.0.0", port: int = 8000):
+def run_server(host: str = "0.0.0.0", port: int | None = None):
     """Run the server using uvicorn."""
+    if port is None:
+        port = int(os.environ.get("PORT", "8000"))
     uvicorn.run("src.server:app", host=host, port=port, reload=False)
 
 
@@ -106,7 +111,8 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="RAG Assistant API Server (FastAPI)")
     parser.add_argument("--host", default="0.0.0.0", help="Host to bind to")
-    parser.add_argument("--port", type=int, default=8000, help="Port to listen on")
+    parser.add_argument("--port", type=int, default=None, help="Port to listen on")
     args = parser.parse_args()
-    
-    uvicorn.run(app, host=args.host, port=args.port)
+
+    port = args.port or int(os.environ.get("PORT", "8000"))
+    uvicorn.run(app, host=args.host, port=port)

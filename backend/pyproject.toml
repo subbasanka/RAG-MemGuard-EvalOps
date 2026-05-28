@@ -15,8 +15,8 @@ dependencies = [
     "fastembed>=0.2.0",
     # Document loaders
     "pypdf>=4.0.0",
-    # Embeddings
-    "sentence-transformers>=3.0.0",
+    # Embeddings (fastembed uses ONNX — no PyTorch needed)
+    # fastembed is already pulled in by langchain-qdrant for sparse vectors
     # Configuration
     "python-dotenv>=1.0.0",
     "pyyaml>=6.0.0",
